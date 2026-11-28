@@ -22,7 +22,7 @@ export default async function GorevlerPage() {
   const role = isActualAdmin ? cookieStore.get("app_active_role")?.value || "admin" : profile?.role || "depo";
   if (!ALLOWED.includes(role)) redirect("/dashboard");
 
-  const canManage = role === "admin" || role === "muhasebe1";
+  const canManage = role === "admin";
   const [tasks, users] = await Promise.all([getTasks(), canManage ? getAssignableUsers() : Promise.resolve([])]);
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Istanbul" });
 

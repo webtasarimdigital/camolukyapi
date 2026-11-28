@@ -15,7 +15,7 @@ import {
 // Görevler ortak "camlica_firca_rows" tablosunda row_data._module = "gorev" ile saklanır.
 const MODULE = "gorev";
 const INTERNAL_ROLES = ["admin", "muhasebe1", "satis", "depo", "sofor"];
-const MANAGER_ROLES = ["admin", "muhasebe1"];
+const MANAGER_ROLES = ["admin"]; // Görev atama / tüm görevleri görme: yalnızca Yönetici (camoluk, ahmet, mehmet)
 
 function todayIso() {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Istanbul" });
@@ -292,7 +292,7 @@ export async function getTasks(): Promise<Task[]> {
       console.error("getTasks error:", error);
       return [];
     }
-    const tasks = (data || []).map(toTask);
+    const tasks: Task[] = (data || []).map(toTask);
 
     // Kaynak kayıt başka bir sayfadan kapatıldıysa açık görevi otomatik tamamla
     const open = tasks.filter((t) => t.status === "Atandı" || t.status === "İşleme Alındı");

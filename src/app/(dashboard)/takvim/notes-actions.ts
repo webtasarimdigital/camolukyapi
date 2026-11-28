@@ -40,7 +40,7 @@ async function ctx() {
     if (cookieName) userName = cookieName;
   }
 
-  return { service, user, companyId, userName, role };
+  return { service, user, userId: user?.id || "", companyId, userName, role };
 }
 
 function toNote(row: any): CalendarNote {
@@ -51,6 +51,7 @@ function toNote(row: any): CalendarNote {
     text: rd.text || "",
     status: (NOTE_STATUSES.includes(rd.status) ? rd.status : "Bekliyor") as NoteStatus,
     created_by_name: rd.created_by_name || "Kullanıcı",
+    created_by_id: rd.created_by_id || "",
     updated_by_name: rd.updated_by_name || null,
     created_at: rd.created_at || row.created_at,
     updated_at: rd.updated_at || rd.created_at || row.created_at,
@@ -60,7 +61,7 @@ function toNote(row: any): CalendarNote {
 
 export async function getCalendarNotes(): Promise<CalendarNote[]> {
   try {
-    const { service, companyId, user } = await ctx();
+    const { service, companyId, user, userId, userName, role } = await ctx();
     if (!user) return [];
     const { data, error } = await service
       .from("camlica_firca_rows")
@@ -73,7 +74,10 @@ export async function getCalendarNotes(): Promise<CalendarNote[]> {
       console.error("getCalendarNotes error:", error);
       return [];
     }
-    return (data || []).map(toNote);
+    const all: CalendarNote[] = (data || []).map(toNote);
+    // Yönetici tüm notları görür; diğer kullanıcılar yalnızca kendi yazdıklarını
+    if (role === "admin") return all;
+    return all.filter((n) => (n.created_by_id ? n.created_by_id === userId : n.created_by_name === userName));
   } catch (err) {
     console.error("getCalendarNotes catch:", err);
     return [];
@@ -105,6 +109,9 @@ export async function saveCalendarNote(input: {
         .single();
       if (getErr || !existing) return { success: false, error: "Not bulunamadı." };
       const rd = existing.row_data || {};
+      if (role !== "admin" && (rd.created_by_id ? rd.created_by_id !== user.id : rd.created_by_name !== userName)) {
+        return { success: false, error: "Bu notu yalnızca yazan kişi veya yönetici düzenleyebilir." };
+      }
       const history = Array.isArray(rd.history) ? rd.history : [];
       if (rd.status !== status) history.push({ status, by: userName, at: now });
       const row_data = { ...rd, date: input.date, text, status, updated_by_name: userName, updated_at: now, history };
@@ -126,6 +133,7 @@ export async function saveCalendarNote(input: {
       text,
       status,
       created_by_name: userName,
+      created_by_id: user.id,
       updated_by_name: null,
       created_at: now,
       updated_at: now,
@@ -163,6 +171,9 @@ export async function updateCalendarNoteStatus(
 
     const now = new Date().toISOString();
     const rd = existing.row_data || {};
+    if (role !== "admin" && (rd.created_by_id ? rd.created_by_id !== user.id : rd.created_by_name !== userName)) {
+      return { success: false, error: "Bu notu yalnızca yazan kişi veya yönetici güncelleyebilir." };
+    }
     const history = Array.isArray(rd.history) ? rd.history : [];
     history.push({ status, by: userName, at: now });
     const row_data = { ...rd, status, updated_by_name: userName, updated_at: now, history };
@@ -184,7 +195,7 @@ export async function updateCalendarNoteStatus(
 
 export async function deleteCalendarNote(id: string): Promise<{ success: boolean; error?: string }> {
   try {
-    const { service, companyId, userName, role, user } = await ctx();
+    const { service, companyId, userName, userId, role, user } = await ctx();
     if (!user) return { success: false, error: "Yetkiniz yok." };
 
     const { data: existing } = await service
@@ -196,8 +207,10 @@ export async function deleteCalendarNote(id: string): Promise<{ success: boolean
     if (!existing || existing.row_data?._module !== MODULE) return { success: false, error: "Not bulunamadı." };
 
     // Silme: yönetici, muhasebe veya notu yazan kişi
-    const isOwner = existing.row_data?.created_by_name === userName;
-    if (!["admin", "muhasebe1"].includes(role) && !isOwner) {
+    const isOwner = existing.row_data?.created_by_id
+      ? existing.row_data.created_by_id === userId
+      : existing.row_data?.created_by_name === userName;
+    if (role !== "admin" && !isOwner) {
       return { success: false, error: "Bu notu yalnızca yazan kişi veya yönetici silebilir." };
     }
 

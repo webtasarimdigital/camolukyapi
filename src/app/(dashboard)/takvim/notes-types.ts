@@ -9,6 +9,7 @@ export interface CalendarNote {
   text: string;
   status: NoteStatus;
   created_by_name: string;
+  created_by_id?: string;
   updated_by_name?: string | null;
   created_at: string;
   updated_at: string;

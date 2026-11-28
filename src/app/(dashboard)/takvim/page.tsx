@@ -9,6 +9,7 @@ import { getBankLoans } from "../finans/bankalar/actions";
 import {
   type CalendarCategory,
   type CalendarEvent,
+  CATEGORY_ORDER,
   todayKey,
   shipmentEvents,
   paymentFollowupEvents,
@@ -22,17 +23,14 @@ import {
 import { CalendarClient } from "./CalendarClient";
 import { getCalendarNotes } from "./notes-actions";
 import { getTasks, getAssignableUsers } from "@/lib/tasks/actions";
+import type { Task } from "@/lib/tasks/types";
 
 export const dynamic = "force-dynamic";
 
-// Hangi rol hangi kaynakları takvimde görür
-const ROLE_SOURCES: Record<string, CalendarCategory[]> = {
-  admin: ["sevkiyat", "tahsilat", "odeme", "nakliye", "cek", "vergi", "kredi", "kira", "arac"],
-  muhasebe1: ["sevkiyat", "tahsilat", "odeme", "nakliye", "arac"],
-  satis: ["sevkiyat", "tahsilat", "odeme"],
-  depo: ["sevkiyat"],
-  sofor: ["sevkiyat", "arac"],
-};
+// Takvimin TAMAMINI yalnızca Yönetici (admin) rolündekiler görür (camoluk, ahmet, mehmet).
+// Diğer kullanıcılar yalnızca kendilerine atanmış görevlerin işlerini görür.
+const ALL_CATEGORIES: CalendarCategory[] = ["sevkiyat", "tahsilat", "odeme", "nakliye", "cek", "vergi", "kredi", "kira", "arac"];
+const ALLOWED_ROLES = ["admin", "muhasebe1", "satis", "depo", "sofor"];
 
 async function safe<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
   try {
@@ -41,6 +39,25 @@ async function safe<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
     console.error("TakvimPage veri hatası:", err);
     return fallback;
   }
+}
+
+/** Kaynak kaydı bulunamayan (silinmiş / tarihi değişmiş) görevler için takvimde gösterilecek olay */
+function eventFromTask(t: Task, today: string): CalendarEvent {
+  const cat = (t.ref.kind === "serbest" ? "sevkiyat" : t.ref.kind) as CalendarCategory;
+  const done = t.status === "Tamamlandı";
+  return {
+    id: t.ref.eventId || `gorev-${t.id}`,
+    date: t.event_date || t.due_date,
+    category: cat,
+    title: t.title,
+    subtitle: t.subtitle || undefined,
+    amount: t.amount ?? null,
+    direction: t.direction ?? null,
+    status: done ? "done" : (t.event_date || t.due_date) < today ? "overdue" : "pending",
+    statusLabel: done ? "Tamamlandı" : t.status,
+    href: t.href,
+    ref: t.ref,
+  };
 }
 
 export default async function TakvimPage({
@@ -70,16 +87,20 @@ export default async function TakvimPage({
     ? cookieStore.get("app_user_name")?.value || profile?.full_name || "Yönetici"
     : profile?.full_name || "Kullanıcı";
 
-  const allowed = ROLE_SOURCES[role];
-  if (!allowed) redirect("/dashboard");
-  const has = (c: CalendarCategory) => allowed.includes(c);
+  if (!ALLOWED_ROLES.includes(role)) redirect("/dashboard");
 
+  const isFullView = role === "admin";
   const today = todayKey();
 
-  const canManageTasks = role === "admin" || role === "muhasebe1";
-  const [shipments, followups, transporters, vehicles, checks, taxes, loans, rents, notes, tasks, users] = await Promise.all([
+  // Yönetici değilse: önce kendisine atanan görevler → yalnızca onların kaynakları okunur
+  const tasks = await safe(getTasks, []);
+  const myTasks = isFullView ? tasks : tasks.filter((t) => t.status !== "İptal Edildi");
+  const neededKinds = new Set<string>(isFullView ? ALL_CATEGORIES : myTasks.map((t) => t.ref.kind));
+  const has = (...kinds: string[]) => kinds.some((k) => neededKinds.has(k));
+
+  const [shipments, followups, transporters, vehicles, checks, taxes, loans, rents, notes, users] = await Promise.all([
     has("sevkiyat") ? safe(getShipments, []) : Promise.resolve([]),
-    has("tahsilat") || has("odeme") ? safe(getPaymentFollowups, []) : Promise.resolve([]),
+    has("tahsilat", "odeme") ? safe(getPaymentFollowups, []) : Promise.resolve([]),
     has("nakliye") ? safe(getTransporters, []) : Promise.resolve([]),
     has("arac") ? safe(getVehicles, []) : Promise.resolve([]),
     has("cek") ? safe(getChecks, []) : Promise.resolve([]),
@@ -87,11 +108,10 @@ export default async function TakvimPage({
     has("kredi") ? safe(getBankLoans, []) : Promise.resolve([]),
     has("kira") ? safe(getRents, []) : Promise.resolve([]),
     safe(getCalendarNotes, []),
-    safe(getTasks, []),
-    canManageTasks ? safe(getAssignableUsers, []) : Promise.resolve([]),
+    isFullView ? safe(getAssignableUsers, []) : Promise.resolve([]),
   ]);
 
-  const events: CalendarEvent[] = [
+  const allEvents: CalendarEvent[] = [
     ...shipmentEvents(shipments as any[], today),
     ...paymentFollowupEvents(followups as any[], today),
     ...transporterEvents(transporters as any[], today),
@@ -100,21 +120,41 @@ export default async function TakvimPage({
     ...taxEvents(taxes as any[], today),
     ...loanInstallmentEvents(loans as any[], today),
     ...rentEvents(rents as any[], today),
-  ].filter((e) => allowed.includes(e.category));
+  ];
+
+  let events: CalendarEvent[];
+  if (isFullView) {
+    events = allEvents;
+  } else {
+    const byId = new Map(allEvents.map((e) => [e.id, e]));
+    const seen = new Set<string>();
+    events = [];
+    for (const t of myTasks) {
+      const key = t.ref.eventId || `gorev-${t.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      events.push(byId.get(key) || eventFromTask(t, today));
+    }
+  }
+
+  const categories = isFullView
+    ? ALL_CATEGORIES
+    : CATEGORY_ORDER.filter((c) => events.some((e) => e.category === c));
 
   return (
     <CalendarClient
       events={events}
       today={today}
-      categories={allowed}
+      categories={categories}
       initialNotes={notes}
       userName={userName}
-      canDeleteAllNotes={canManageTasks}
-      initialTasks={tasks}
+      canDeleteAllNotes={isFullView}
+      initialTasks={myTasks}
       users={users}
-      canManageTasks={canManageTasks}
+      canManageTasks={isFullView}
       currentUserId={user.id}
       initialDate={sp.gun}
+      limitedView={!isFullView}
     />
   );
 }

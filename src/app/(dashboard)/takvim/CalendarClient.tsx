@@ -114,6 +114,7 @@ interface Props {
   canManageTasks?: boolean;
   currentUserId?: string;
   initialDate?: string;
+  limitedView?: boolean; // yönetici değil: yalnızca atanan işler
 }
 
 export function CalendarClient({
@@ -128,6 +129,7 @@ export function CalendarClient({
   canManageTasks = false,
   currentUserId = "",
   initialDate,
+  limitedView = false,
 }: Props) {
   const router = useRouter();
   const [notes, setNotes] = useState<CalendarNote[]>(initialNotes);
@@ -268,10 +270,12 @@ export function CalendarClient({
         <div>
           <h1 className="text-xl font-bold text-text flex items-center gap-2">
             <CalendarDays className="text-brand-navy" size={24} />
-            İş Takvimi
+            {limitedView ? "Görev Takvimim" : "İş Takvimi"}
           </h1>
           <p className="text-xs text-text-muted mt-0.5">
-            Sevkiyat, ödeme, vade, nakliyeci, çek, kredi, vergi, kira ve araç son günleri — gün gün tek ekranda
+            {limitedView
+              ? "Size atanan görevler — gün gün. Tamamladığınız işler her yerde otomatik güncellenir."
+              : "Sevkiyat, ödeme, vade, nakliyeci, çek, kredi, vergi, kira ve araç son günleri — gün gün tek ekranda"}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -294,6 +298,14 @@ export function CalendarClient({
           </div>
         </div>
       </div>
+
+      {limitedView && events.length === 0 && (
+        <div className="bg-white border border-border rounded-2xl p-6 text-center">
+          <CalendarDays size={32} className="mx-auto text-neutral-300" />
+          <div className="text-sm font-bold text-text mt-2">Size henüz atanmış bir görev yok</div>
+          <div className="text-xs text-text-muted mt-1">Yönetici size bir iş atadığında burada ve “Görevlerim” sayfasında görünecek.</div>
+        </div>
+      )}
 
       {/* ── Özet Kartları ── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
