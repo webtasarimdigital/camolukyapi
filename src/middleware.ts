@@ -126,6 +126,7 @@ export async function middleware(request: NextRequest) {
         "/arama",
         "/takvim",
         "/gorevler",
+        "/proje-takip",
       ];
       const isAllowed = allowedSatis.some((r) => pathname.startsWith(r));
       if (!isAllowed && pathname !== "/login") {

@@ -91,6 +91,9 @@ export default async function PrintQuotePage({
   const customerEmail = quote.customer_snapshot?.email || quote.customer?.email || "-";
 
   const salesRepName = creator?.full_name || quote.creator_name || "Ahmet Duvarbaşı";
+  // Not: sistemin eklediği "[Hazırlayan: …]" etiketi çıktıda gösterilmez; geriye bir şey kalmazsa not şeridi çıkmaz
+  const cleanNotes = String(quote.notes || "").replace(/\[Hazırlayan:[^\]]*\]/gi, "").trim();
+
   // Teklifi hazırlayan kullanıcının numarası (Kullanıcılar sayfasından girilir). Numarası yoksa gösterilmez.
   const salesRepPhone = creator ? creator.phone || "" : "0555 997 29 14";
 
@@ -180,10 +183,10 @@ export default async function PrintQuotePage({
         </div>
 
         {/* Teklif Notu (logoların hemen altında) */}
-        {quote.notes && String(quote.notes).trim() && (
+        {cleanNotes && (
           <div className="flex items-start gap-1.5 border border-amber-300 bg-amber-50 rounded-lg px-2.5 py-1.5 text-[9.5px] leading-snug text-neutral-900">
             <span className="font-black uppercase tracking-wide text-amber-800 shrink-0">NOT:</span>
-            <span className="font-semibold whitespace-pre-wrap break-words">{String(quote.notes).trim()}</span>
+            <span className="font-semibold whitespace-pre-wrap break-words">{cleanNotes}</span>
           </div>
         )}
 

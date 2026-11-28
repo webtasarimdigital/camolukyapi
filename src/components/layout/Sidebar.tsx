@@ -157,6 +157,13 @@ const navItems: NavItem[] = [
     allowedRoles: ["admin", "muhasebe1", "satis"],
   },
   {
+    href: "/proje-takip",
+    label: "Proje Takip",
+    icon: Building2,
+    badge: "İnşaat",
+    allowedRoles: ["admin", "muhasebe1", "satis"],
+  },
+  {
     href: "/bayi-siparisleri",
     label: "Bayi Siparişleri",
     icon: Store,

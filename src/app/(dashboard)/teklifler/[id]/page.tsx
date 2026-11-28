@@ -8,6 +8,8 @@ import { DeleteQuoteButton } from "../DeleteQuoteButton";
 import { DeletedQuoteBanner } from "./DeletedQuoteBanner";
 import { WhatsAppQuoteModal } from "@/components/whatsapp/WhatsAppQuoteModal";
 import { ArrowLeft, Printer, Edit3 } from "lucide-react";
+import { ProjectAssign } from "./ProjectAssign";
+import { getProjects } from "../../proje-takip/actions";
 
 export default async function QuoteDetailPage({
   params,
@@ -50,6 +52,10 @@ export default async function QuoteDetailPage({
     if (profileData?.full_name) creatorName = profileData.full_name;
     if (profileData?.phone) creatorPhone = profileData.phone;
   }
+
+  // Proje Takip: tüm firmalar + bu teklifin bağlı olduğu proje
+  const projectsList = await getProjects();
+  const currentProject = projectsList.find((p) => p.quotes.some((q) => q.quote_id === quote.id)) || null;
 
   const statusLabels: Record<string, { label: string; cls: string }> = {
     draft: { label: "Taslak", cls: "bg-gray-100 text-gray-700" },
@@ -184,6 +190,23 @@ export default async function QuoteDetailPage({
         </div>
       </div>
 
+      {/* PROJE TAKİBİ */}
+      {!isDeleted && (
+        <ProjectAssign
+          quoteId={quote.id}
+          quoteCode={String(quote.quote_code || "").replace(/^[^\d]+/g, "").trim()}
+          customerName={
+            quote.customer_snapshot?.company_name ||
+            quote.customer?.company_name ||
+            quote.customer_snapshot?.contact_name ||
+            quote.customer?.contact_name ||
+            "Müşteri"
+          }
+          projects={projectsList}
+          current={currentProject}
+        />
+      )}
+
       {/* Müşteri ve Teklif Kartları */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="bg-white p-5 rounded-xl border border-border">
@@ -229,9 +252,10 @@ export default async function QuoteDetailPage({
                 <span className="text-text-muted">Ödeme Şekli:</span> {quote.payment_terms}
               </p>
             )}
-            {quote.notes && (
+            {String(quote.notes || "").replace(/\[Hazırlayan:[^\]]*\]/gi, "").trim() && (
               <p>
-                <span className="text-text-muted">Not:</span> {quote.notes}
+                <span className="text-text-muted">Not:</span>{" "}
+                {String(quote.notes || "").replace(/\[Hazırlayan:[^\]]*\]/gi, "").trim()}
               </p>
             )}
           </div>

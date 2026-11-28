@@ -67,6 +67,7 @@ function isRouteAllowed(role: UserRole, pathname: string): boolean {
       pathname.startsWith("/urunler") ||
       pathname.startsWith("/stok") ||
       pathname.startsWith("/arama") ||
+      pathname.startsWith("/proje-takip") ||
       pathname.startsWith("/takvim") ||
       pathname.startsWith("/gorevler")
     );
