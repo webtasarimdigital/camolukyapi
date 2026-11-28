@@ -11,6 +11,8 @@ import {
   actionUpdateEmployeeTransaction,
 } from "@/lib/data/actions";
 import * as XLSX from "xlsx";
+import { LeaveFormModal } from "./LeaveFormModal";
+import { parseLeave, printLeaveForm, leaveRangeText, leaveDurationText } from "./leave-utils";
 import {
   X,
   Wallet,
@@ -32,6 +34,7 @@ import {
   ShieldAlert,
   Scale,
   Edit3,
+  Printer,
 } from "lucide-react";
 
 interface Props {
@@ -103,6 +106,8 @@ export function EmployeeDetailDrawer({
   const [advancePaymentSource, setAdvancePaymentSource] = useState<"resmi" | "gayriresmi">("resmi");
   const [advanceDesc, setAdvanceDesc] = useState("");
 
+  const [leaveModalOpen, setLeaveModalOpen] = useState(false);
+
   // Avans düzenleme (satır içi)
   const [editingAdvId, setEditingAdvId] = useState<string | null>(null);
   const [editAdv, setEditAdv] = useState<{ date: string; amount: string; source: "resmi" | "gayriresmi"; desc: string }>({
@@ -144,11 +149,19 @@ export function EmployeeDetailDrawer({
     setOpenMonths((prev) => ({ ...prev, [key]: !prev[key] }));
   }
 
-  // Listeyi (ana tablo) güncel toplam avans / izinle senkronize et
+  // Listeyi (ana tablo) senkronize et — sunucudaki gibi FARK kadar güncelle
   function notifyParent(next: EmployeeTransaction[]) {
     if (!onEmployeeUpdated) return;
-    const advTotal = next.filter((t) => t.type === "avans").reduce((s, t) => s + (Number(t.amount) || 0), 0);
-    onEmployeeUpdated({ ...employee, total_advances: advTotal });
+    const sumAdv = (l: EmployeeTransaction[]) => l.filter((t) => t.type === "avans").reduce((s, t) => s + (Number(t.amount) || 0), 0);
+    const sumDays = (l: EmployeeTransaction[]) => l.filter((t) => t.type === "izin").reduce((s, t) => s + (Number(t.days) || 0), 0);
+    const advDelta = sumAdv(next) - sumAdv(transactions);
+    const dayDelta = sumDays(next) - sumDays(transactions);
+    onEmployeeUpdated({
+      ...employee,
+      total_advances: Math.max(0, (Number(employee.total_advances) || 0) + advDelta),
+      used_leave_days: Math.max(0, (Number(employee.used_leave_days) || 0) + dayDelta),
+      remaining_leave_days: Math.round(((Number(employee.remaining_leave_days) || 0) - dayDelta) * 100) / 100,
+    });
   }
 
   function cleanAdvanceDesc(desc?: string | null) {
@@ -221,8 +234,24 @@ export function EmployeeDetailDrawer({
         "İşlemi Yapan": a.created_by_name || "-",
       };
     });
+    const legacyAdv = Math.round(((Number(employee.total_advances) || 0) - totalAdvFromTrans) * 100) / 100;
+    if (legacyAdv > 0) {
+      rows.push({
+        "Sıra": "-",
+        "Tarih": "Tarihsiz",
+        "Ödeme Kanalı": "Eski kayıt (tarihsiz)",
+        "Tutar (₺)": legacyAdv,
+        "Kümülatif Toplam (₺)": running + legacyAdv,
+        "Açıklama": "Sisteme tarihsiz girilmiş önceki avans toplamı",
+      });
+    }
     rows.push({});
-    rows.push({ "Ödeme Kanalı": "TOPLAM", "Resmi Tutar (₺)": resmiAdvances, "Elden Tutar (₺)": gayriresmiAdvances, "Tutar (₺)": totalAdvFromTrans });
+    rows.push({
+      "Ödeme Kanalı": "TOPLAM",
+      "Resmi Tutar (₺)": resmiAdvances,
+      "Elden Tutar (₺)": gayriresmiAdvances,
+      "Tutar (₺)": totalAdvFromTrans + Math.max(0, legacyAdv),
+    });
 
     const monthly = advanceGroups
       .slice()
@@ -275,7 +304,7 @@ export function EmployeeDetailDrawer({
     (Number(employee.used_leave_days) || 0) + (Number(employee.remaining_leave_days) || 0);
   const usedLeaveDaysFromTrans = leaves.reduce((s, l) => s + (Number(l.days) || 0), 0);
   const usedLeaveDays = Math.max(Number(employee.used_leave_days) || 0, usedLeaveDaysFromTrans);
-  const remainingLeaveDays = Math.max(0, totalLeaveEntitlement - usedLeaveDays);
+  const remainingLeaveDays = Math.round((totalLeaveEntitlement - usedLeaveDays) * 100) / 100; // eksiye düşebilir
 
   // ─── Avans özeti (Resmi vs Gayriresmi ayrımı) ──────────────────
   const official = Number(employee.official_salary) || 0;
@@ -369,7 +398,9 @@ export function EmployeeDetailDrawer({
       formData.set("description", leaveDesc.trim());
       const res = await actionSaveEmployeeTransaction(formData);
       if (res.success && res.transaction) {
-        setTransactions((prev) => [res.transaction!, ...prev]);
+        const next = [res.transaction!, ...transactions];
+        setTransactions(next);
+        notifyParent(next);
         setLeaveDays("1");
         setLeaveDesc("");
         const newKey = monthKey(leaveDate);
@@ -401,16 +432,26 @@ export function EmployeeDetailDrawer({
       toast.error("İndirilecek izin kaydı bulunamadı.");
       return;
     }
-    const rows = leaves.map((item, idx) => ({
+    const rows = leaves.map((item, idx) => {
+      const m = parseLeave(item);
+      return {
       "Sıra": idx + 1,
       "Personel Adı": employee.full_name,
       "Görev": employee.position,
-      "İzin Tarihi": item.transaction_date,
-      "Kullanılan İzin (Gün)": item.days || 1,
-      "İzin Sebebi / Açıklama": item.description || "-",
+      "İzin Türü": m.type,
+      "Şekil": m.mode === "saatlik" ? "Saatlik" : "Günlük",
+      "Başlangıç": m.start,
+      "Bitiş": m.end,
+      "İşe Dönüş": m.returnDate,
+      "Saat": m.mode === "saatlik" ? `${m.startTime}-${m.endTime}` : "",
+      "Süre (Saat)": m.mode === "saatlik" ? m.hours : "",
+      "Süre (Gün)": m.days,
+      "Yıllık İzinden Düşüldü": m.deduct ? "Evet" : "Hayır",
+      "İzin Sebebi / Açıklama": m.note || "-",
       "İşlemi Yapan": item.created_by_name || "-",
       "Kayıt Tarihi": item.created_at ? item.created_at.substring(0, 10) : "",
-    }));
+      };
+    });
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Izin_Gecmisi");
@@ -569,65 +610,22 @@ export function EmployeeDetailDrawer({
                   <div className="text-2xl font-black text-rose-700">{usedLeaveDays}</div>
                   <div className="text-[10px] text-rose-600 mt-0.5">gün ({leaveGroups.length} dönem)</div>
                 </div>
-                <div className={`rounded-2xl p-4 text-center border ${remainingLeaveDays > 0 ? "bg-emerald-50 border-emerald-200" : "bg-gray-50 border-gray-200"}`}>
+                <div className={`rounded-2xl p-4 text-center border ${remainingLeaveDays > 0 ? "bg-emerald-50 border-emerald-200" : remainingLeaveDays < 0 ? "bg-rose-50 border-rose-300" : "bg-gray-50 border-gray-200"}`}>
                   <Palmtree size={20} className={`mx-auto mb-1 ${remainingLeaveDays > 0 ? "text-emerald-500" : "text-gray-400"}`} />
                   <div className={`text-[10px] font-bold uppercase mb-1 ${remainingLeaveDays > 0 ? "text-emerald-700" : "text-gray-500"}`}>Kalan</div>
-                  <div className={`text-2xl font-black ${remainingLeaveDays > 0 ? "text-emerald-800" : "text-gray-500"}`}>{remainingLeaveDays}</div>
-                  <div className={`text-[10px] mt-0.5 ${remainingLeaveDays > 0 ? "text-emerald-600" : "text-gray-400"}`}>gün bakiye</div>
+                  <div className={`text-2xl font-black ${remainingLeaveDays > 0 ? "text-emerald-800" : remainingLeaveDays < 0 ? "text-rose-700" : "text-gray-500"}`}>{remainingLeaveDays}</div>
+                  <div className={`text-[10px] mt-0.5 ${remainingLeaveDays > 0 ? "text-emerald-600" : "text-gray-400"}`}>{remainingLeaveDays < 0 ? "gün (hak aşıldı)" : "gün bakiye"}</div>
                 </div>
               </div>
 
               {/* Yeni İzin Formu */}
-              <form onSubmit={handleAddLeave} className="bg-blue-50/40 border border-blue-200 rounded-2xl p-4 space-y-3">
-                <h4 className="text-xs font-bold text-blue-900 flex items-center gap-1.5 uppercase">
-                  <Plus size={14} /> Yeni İzin Girişi
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-text-muted mb-1">İzin Tarihi</label>
-                    <input
-                      type="date"
-                      value={leaveDate}
-                      onChange={(e) => setLeaveDate(e.target.value)}
-                      required
-                      className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 bg-white outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-text-muted mb-1">Gün Sayısı *</label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0.5"
-                      placeholder="1"
-                      value={leaveDays}
-                      onChange={(e) => setLeaveDays(e.target.value)}
-                      required
-                      className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 bg-white font-bold outline-none focus:border-blue-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-text-muted mb-1">İzin Sebebi</label>
-                    <input
-                      type="text"
-                      placeholder="Memleket, sağlık, yıllık..."
-                      value={leaveDesc}
-                      onChange={(e) => setLeaveDesc(e.target.value)}
-                      className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 bg-white outline-none"
-                    />
-                  </div>
-                </div>
-                <div className="flex justify-end pt-1">
-                  <button
-                    type="submit"
-                    disabled={isPending}
-                    className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-4 py-2 rounded-xl transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
-                  >
-                    {isPending ? <Loader2 size={13} className="animate-spin" /> : <Plus size={14} />}
-                    İzni Kaydet
-                  </button>
-                </div>
-              </form>
+              <button
+                type="button"
+                onClick={() => setLeaveModalOpen(true)}
+                className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black py-3 rounded-2xl transition shadow-xs cursor-pointer"
+              >
+                <Plus size={15} /> İzin Gir (Günlük / Saatlik) & Form Yazdır
+              </button>
 
               {/* İzin Geçmişi Başlığı ve Excel İndir */}
               <div className="flex items-center justify-between pt-1">
@@ -661,7 +659,7 @@ export function EmployeeDetailDrawer({
               ) : (
                 <div className="space-y-2">
                   {leaveGroups.map(([key, items]) => {
-                    const monthTotal = items.reduce((s, i) => s + (Number(i.days) || 0), 0);
+                    const monthTotal = Math.round(items.reduce((s, i) => s + (parseLeave(i).days || 0), 0) * 100) / 100;
                     const isOpen = !!openMonths[key];
                     return (
                       <div key={key} className="border border-border rounded-xl overflow-hidden">
@@ -688,34 +686,59 @@ export function EmployeeDetailDrawer({
                             <thead className="bg-white border-t border-border">
                               <tr className="text-text-muted font-semibold uppercase">
                                 <th className="py-2 px-4">Tarih</th>
-                                <th className="py-2 px-4">Sebep / Açıklama</th>
-                                <th className="py-2 px-4 text-center">Gün</th>
-                                <th className="py-2 px-4 text-center w-20">İşlem</th>
+                                <th className="py-2 px-4">Tür / Açıklama</th>
+                                <th className="py-2 px-4 text-center">Süre</th>
+                                <th className="py-2 px-4 text-center w-24">İşlem</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-border">
-                              {items.map((l) => (
-                                <tr key={l.id} className="hover:bg-blue-50/30">
-                                  <td className="py-2.5 px-4 font-semibold text-text">{formatDate(l.transaction_date)}</td>
-                                  <td className="py-2.5 px-4 text-text-muted">{l.description || <span className="italic opacity-50">—</span>}</td>
-                                  <td className="py-2.5 px-4 text-center">
-                                    <span className="inline-flex items-center justify-center bg-blue-100 text-blue-800 font-black text-xs px-2.5 py-1 rounded-lg min-w-[2.5rem]">
-                                      {l.days} Gün
-                                    </span>
-                                  </td>
-                                  <td className="py-2.5 px-4 text-center">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteTransaction(l.id)}
-                                      disabled={isPending}
-                                      className="text-text-muted hover:text-rose-600 transition p-1"
-                                      title="Sil"
-                                    >
-                                      <Trash2 size={13} />
-                                    </button>
-                                  </td>
-                                </tr>
-                              ))}
+                              {items.map((l) => {
+                                const meta = parseLeave(l);
+                                return (
+                                  <tr key={l.id} className="hover:bg-blue-50/30">
+                                    <td className="py-2.5 px-4 font-semibold text-text whitespace-nowrap">
+                                      {leaveRangeText(meta)}
+                                      {meta.mode === "saatlik" && meta.startTime && (
+                                        <div className="text-[10px] text-text-muted font-normal">
+                                          {meta.startTime}–{meta.endTime}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="py-2.5 px-4 text-text-muted">
+                                      <span className="text-[10px] font-bold text-blue-800 bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5 mr-1">
+                                        {meta.type}
+                                        {meta.mode === "saatlik" ? " · Saatlik" : ""}
+                                      </span>
+                                      {!meta.deduct && <span className="text-[10px] font-bold text-slate-500 mr-1">(izinden düşülmedi)</span>}
+                                      {meta.note || ""}
+                                    </td>
+                                    <td className="py-2.5 px-4 text-center">
+                                      <span className="inline-flex items-center justify-center bg-blue-100 text-blue-800 font-black text-xs px-2.5 py-1 rounded-lg whitespace-nowrap">
+                                        {leaveDurationText(meta).replace(/ \(.*\)/, "")}
+                                      </span>
+                                    </td>
+                                    <td className="py-2.5 px-4 text-center whitespace-nowrap">
+                                      <button
+                                        type="button"
+                                        onClick={() => printLeaveForm({ employee, tx: l, preparedBy: userName, remainingAfter: remainingLeaveDays })}
+                                        className="text-text-muted hover:text-emerald-700 transition p-1 cursor-pointer"
+                                        title="İzin formunu yazdır"
+                                      >
+                                        <Printer size={13} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteTransaction(l.id)}
+                                        disabled={isPending}
+                                        className="text-text-muted hover:text-rose-600 transition p-1"
+                                        title="Sil"
+                                      >
+                                        <Trash2 size={13} />
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
                             </tbody>
                           </table>
                         )}
@@ -1166,6 +1189,20 @@ export function EmployeeDetailDrawer({
 
         </div>
       </div>
+      {leaveModalOpen && (
+        <LeaveFormModal
+          employees={[employee]}
+          initialEmployee={employee}
+          preparedBy={userName}
+          onClose={() => setLeaveModalOpen(false)}
+          onSavedEmployee={(_updated, tx) => {
+            const next = [tx, ...transactions];
+            setTransactions(next);
+            notifyParent(next);
+            setOpenMonths((prev) => ({ ...prev, [monthKey(tx.transaction_date)]: true }));
+          }}
+        />
+      )}
     </div>
   );
 }

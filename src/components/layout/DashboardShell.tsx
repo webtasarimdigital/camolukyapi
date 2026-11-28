@@ -8,6 +8,7 @@ import { TopBar } from "./TopBar";
 import { ShieldAlert, ArrowRight } from "lucide-react";
 import { type UserRole } from "@/lib/auth/role-constants";
 import { GlobalTableEnhancer } from "@/components/ui/GlobalTableEnhancer";
+import { getMyOpenTaskCount } from "@/lib/tasks/actions";
 
 interface DashboardShellProps {
   userName?: string;
@@ -20,7 +21,12 @@ function isRouteAllowed(role: UserRole, pathname: string): boolean {
 
   // Şoför YALNIZCA /sevkiyat ve /otobil-gps sayfasına erişebilir (Depo Takip kapalı)
   if (role === "sofor") {
-    return pathname.startsWith("/sevkiyat") || pathname.startsWith("/otobil-gps") || pathname.startsWith("/takvim");
+    return (
+      pathname.startsWith("/sevkiyat") ||
+      pathname.startsWith("/otobil-gps") ||
+      pathname.startsWith("/takvim") ||
+      pathname.startsWith("/gorevler")
+    );
   }
 
   // Depocu: /depo-takip, /kiriklar ve /sevkiyat sayfalarına tam erişebilir
@@ -29,7 +35,8 @@ function isRouteAllowed(role: UserRole, pathname: string): boolean {
       pathname.startsWith("/depo-takip") ||
       pathname.startsWith("/kiriklar") ||
       pathname.startsWith("/sevkiyat") ||
-      pathname.startsWith("/takvim")
+      pathname.startsWith("/takvim") ||
+      pathname.startsWith("/gorevler")
     );
   }
 
@@ -60,7 +67,8 @@ function isRouteAllowed(role: UserRole, pathname: string): boolean {
       pathname.startsWith("/urunler") ||
       pathname.startsWith("/stok") ||
       pathname.startsWith("/arama") ||
-      pathname.startsWith("/takvim")
+      pathname.startsWith("/takvim") ||
+      pathname.startsWith("/gorevler")
     );
   }
 
@@ -89,6 +97,20 @@ export function DashboardShell({
   const roleKey = (userRole as UserRole) || "admin";
   const hasAccess = isRouteAllowed(roleKey, pathname);
 
+  // Kullanıcıya atanmış açık görev sayısı (sol menü rozeti + üst uyarı)
+  const [openTasks, setOpenTasks] = useState(0);
+  const isInternal = ["admin", "muhasebe1", "satis", "depo", "sofor"].includes(roleKey);
+  useEffect(() => {
+    if (!isInternal) return;
+    let alive = true;
+    getMyOpenTaskCount()
+      .then((n) => alive && setOpenTasks(n))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [pathname, isInternal]);
+
   let defaultRoute = "/dashboard";
   let defaultRouteLabel = "Dashboard'a Dön";
   if (roleKey === "depo") {
@@ -109,7 +131,7 @@ export function DashboardShell({
     <div className="flex h-screen overflow-hidden bg-surface">
       {/* MASAÜSTÜ SIDEBAR (lg ve üzeri) */}
       <div className="hidden lg:flex flex-shrink-0 h-full">
-        <Sidebar userRole={userRole} />
+        <Sidebar userRole={userRole} openTaskCount={openTasks} />
       </div>
 
       {/* MOBİL DRAWER SIDEBAR (lg altı) */}
@@ -125,6 +147,7 @@ export function DashboardShell({
           <div className="relative flex-1 flex flex-col max-w-xs w-full bg-brand-navy z-10 shadow-2xl h-full animate-in slide-in-from-left duration-200">
             <Sidebar
               userRole={userRole}
+              openTaskCount={openTasks}
               onCloseMobile={() => setMobileOpen(false)}
             />
           </div>
@@ -140,6 +163,20 @@ export function DashboardShell({
         />
         <main className="flex-1 overflow-y-auto p-3 sm:p-5 md:p-6 min-w-0">
           <GlobalTableEnhancer />
+          {openTasks > 0 && !pathname.startsWith("/gorevler") && (
+            <Link
+              href="/gorevler"
+              className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-brand-gold/60 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-900 hover:bg-amber-100 transition shadow-xs"
+            >
+              <span className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                Size atanmış {openTasks} açık görev var
+              </span>
+              <span className="flex items-center gap-1 text-brand-navy">
+                Görevlerime git <ArrowRight size={14} />
+              </span>
+            </Link>
+          )}
           {hasAccess ? (
             children
           ) : (

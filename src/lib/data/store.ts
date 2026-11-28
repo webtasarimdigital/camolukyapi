@@ -647,6 +647,26 @@ export async function getEmployeeTransactions(employeeId: string): Promise<Emplo
   }
 }
 
+// Personelin toplam avans / izin alanlarını FARK (delta) ile günceller.
+// Böylece elle girilmiş eski (tarihsiz) avans ve özel izin hakları korunur.
+async function applyEmployeeDelta(employeeId: string, type: string | undefined, amountDelta: number, daysDelta: number) {
+  if (type === "avans" && amountDelta !== 0) {
+    const { data: emp } = await supabase.from("employees").select("total_advances").eq("id", employeeId).single();
+    const total = Math.max(0, (Number((emp as any)?.total_advances) || 0) + amountDelta);
+    await supabase.from("employees").update({ total_advances: Math.round(total * 100) / 100 }).eq("id", employeeId);
+  } else if (type === "izin" && daysDelta !== 0) {
+    const { data: emp } = await supabase
+      .from("employees")
+      .select("used_leave_days, remaining_leave_days")
+      .eq("id", employeeId)
+      .single();
+    const used = Math.max(0, (Number((emp as any)?.used_leave_days) || 0) + daysDelta);
+    // Kalan izin eksiye düşebilir (izin hakkı aşıldığında görülsün)
+    const remaining = Math.round(((Number((emp as any)?.remaining_leave_days) || 0) - daysDelta) * 100) / 100;
+    await supabase.from("employees").update({ used_leave_days: used, remaining_leave_days: remaining }).eq("id", employeeId);
+  }
+}
+
 export async function saveEmployeeTransaction(data: {
   employee_id: string;
   type: "avans" | "izin" | "maas_odeme";
@@ -682,27 +702,8 @@ export async function saveEmployeeTransaction(data: {
     throw new Error(error?.message || "Hareket kaydedilemedi.");
   }
 
-  // Personelin toplam avansını veya kalan izin gününü otomatik güncelle
-  if (data.type === "avans") {
-    const { data: allAdvances } = await supabase
-      .from("employee_transactions")
-      .select("amount")
-      .eq("employee_id", data.employee_id)
-      .eq("type", "avans");
-    const totalAdv = (allAdvances || []).reduce((s, a) => s + (Number(a.amount) || 0), 0);
-    await supabase.from("employees").update({ total_advances: totalAdv }).eq("id", data.employee_id);
-  } else if (data.type === "izin") {
-    const { data: allLeaves } = await supabase
-      .from("employee_transactions")
-      .select("days")
-      .eq("employee_id", data.employee_id)
-      .eq("type", "izin");
-    const usedDays = (allLeaves || []).reduce((s, l) => s + (Number(l.days) || 0), 0);
-    await supabase.from("employees").update({ 
-      used_leave_days: usedDays,
-      remaining_leave_days: Math.max(0, 14 - usedDays)
-    }).eq("id", data.employee_id);
-  }
+  // Personelin toplam avansını / iznini fark kadar güncelle
+  await applyEmployeeDelta(data.employee_id, data.type, Number(data.amount ?? 0), Number(data.days ?? 0));
 
   return inserted as EmployeeTransaction;
 }
@@ -718,10 +719,12 @@ export async function updateEmployeeTransaction(data: {
 }): Promise<EmployeeTransaction> {
   const { data: current } = await supabase
     .from("employee_transactions")
-    .select("type")
+    .select("type, amount, days")
     .eq("id", data.id)
     .single();
   const type = (current as any)?.type as "avans" | "izin" | "maas_odeme" | undefined;
+  const oldAmount = Number((current as any)?.amount) || 0;
+  const oldDays = Number((current as any)?.days) || 0;
 
   let finalDescription = data.description || "";
   if (type === "avans" && data.payment_source) {
@@ -745,26 +748,12 @@ export async function updateEmployeeTransaction(data: {
     .single();
   if (error || !updated) throw new Error(error?.message || "Hareket güncellenemedi.");
 
-  if (type === "avans") {
-    const { data: allAdvances } = await supabase
-      .from("employee_transactions")
-      .select("amount")
-      .eq("employee_id", data.employee_id)
-      .eq("type", "avans");
-    const totalAdv = (allAdvances || []).reduce((s, a) => s + (Number(a.amount) || 0), 0);
-    await supabase.from("employees").update({ total_advances: totalAdv }).eq("id", data.employee_id);
-  } else if (type === "izin") {
-    const { data: allLeaves } = await supabase
-      .from("employee_transactions")
-      .select("days")
-      .eq("employee_id", data.employee_id)
-      .eq("type", "izin");
-    const usedDays = (allLeaves || []).reduce((s, l) => s + (Number(l.days) || 0), 0);
-    await supabase.from("employees").update({
-      used_leave_days: usedDays,
-      remaining_leave_days: Math.max(0, 14 - usedDays),
-    }).eq("id", data.employee_id);
-  }
+  await applyEmployeeDelta(
+    data.employee_id,
+    type,
+    data.amount !== undefined ? Number(data.amount) - oldAmount : 0,
+    data.days !== undefined ? Number(data.days) - oldDays : 0
+  );
 
   return {
     ...(updated as any),
@@ -773,29 +762,19 @@ export async function updateEmployeeTransaction(data: {
 }
 
 export async function deleteEmployeeTransaction(id: string, employeeId: string): Promise<void> {
-  const { data: item } = await supabase.from("employee_transactions").select("type").eq("id", id).single();
-  await supabase.from("employee_transactions").delete().eq("id", id);
-
-  if (item?.type === "avans") {
-    const { data: allAdvances } = await supabase
-      .from("employee_transactions")
-      .select("amount")
-      .eq("employee_id", employeeId)
-      .eq("type", "avans");
-    const totalAdv = (allAdvances || []).reduce((s, a) => s + (Number(a.amount) || 0), 0);
-    await supabase.from("employees").update({ total_advances: totalAdv }).eq("id", employeeId);
-  } else if (item?.type === "izin") {
-    const { data: allLeaves } = await supabase
-      .from("employee_transactions")
-      .select("days")
-      .eq("employee_id", employeeId)
-      .eq("type", "izin");
-    const usedDays = (allLeaves || []).reduce((s, l) => s + (Number(l.days) || 0), 0);
-    await supabase.from("employees").update({ 
-      used_leave_days: usedDays,
-      remaining_leave_days: Math.max(0, 14 - usedDays)
-    }).eq("id", employeeId);
-  }
+  const { data: item } = await supabase
+    .from("employee_transactions")
+    .select("type, amount, days")
+    .eq("id", id)
+    .single();
+  const { error } = await supabase.from("employee_transactions").delete().eq("id", id);
+  if (error) throw new Error(error.message);
+  await applyEmployeeDelta(
+    employeeId,
+    (item as any)?.type,
+    -(Number((item as any)?.amount) || 0),
+    -(Number((item as any)?.days) || 0)
+  );
 }
 
 // ──────────────────── KİRALAR ────────────────────

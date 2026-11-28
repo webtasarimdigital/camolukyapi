@@ -21,6 +21,7 @@ import {
 } from "./events";
 import { CalendarClient } from "./CalendarClient";
 import { getCalendarNotes } from "./notes-actions";
+import { getTasks, getAssignableUsers } from "@/lib/tasks/actions";
 
 export const dynamic = "force-dynamic";
 
@@ -42,7 +43,12 @@ async function safe<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
   }
 }
 
-export default async function TakvimPage() {
+export default async function TakvimPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ gun?: string }>;
+}) {
+  const sp = (await searchParams) || {};
   const supabase = await createClient();
   const {
     data: { user },
@@ -70,7 +76,8 @@ export default async function TakvimPage() {
 
   const today = todayKey();
 
-  const [shipments, followups, transporters, vehicles, checks, taxes, loans, rents, notes] = await Promise.all([
+  const canManageTasks = role === "admin" || role === "muhasebe1";
+  const [shipments, followups, transporters, vehicles, checks, taxes, loans, rents, notes, tasks, users] = await Promise.all([
     has("sevkiyat") ? safe(getShipments, []) : Promise.resolve([]),
     has("tahsilat") || has("odeme") ? safe(getPaymentFollowups, []) : Promise.resolve([]),
     has("nakliye") ? safe(getTransporters, []) : Promise.resolve([]),
@@ -80,6 +87,8 @@ export default async function TakvimPage() {
     has("kredi") ? safe(getBankLoans, []) : Promise.resolve([]),
     has("kira") ? safe(getRents, []) : Promise.resolve([]),
     safe(getCalendarNotes, []),
+    safe(getTasks, []),
+    canManageTasks ? safe(getAssignableUsers, []) : Promise.resolve([]),
   ]);
 
   const events: CalendarEvent[] = [
@@ -100,7 +109,12 @@ export default async function TakvimPage() {
       categories={allowed}
       initialNotes={notes}
       userName={userName}
-      canDeleteAllNotes={role === "admin" || role === "muhasebe1"}
+      canDeleteAllNotes={canManageTasks}
+      initialTasks={tasks}
+      users={users}
+      canManageTasks={canManageTasks}
+      currentUserId={user.id}
+      initialDate={sp.gun}
     />
   );
 }

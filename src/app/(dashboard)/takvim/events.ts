@@ -1,6 +1,8 @@
 // Takvim olay modeli ve kaynak → olay dönüştürücüleri.
 // "use server" / "use client" direktifi YOK: hem server hem client tarafında kullanılabilir.
 
+import type { TaskSourceRef } from "@/lib/tasks/types";
+
 export type CalendarCategory =
   | "sevkiyat"
   | "tahsilat"
@@ -28,6 +30,7 @@ export interface CalendarEvent {
   statusLabel: string;
   href: string;
   place?: string | null; // Ham sevk yeri (koordinat ise ekranda semt adına çevrilir)
+  ref: TaskSourceRef; // Görev atama & tamamlama için asıl kayıt bağlantısı
 }
 
 export const CATEGORY_META: Record<
@@ -187,6 +190,7 @@ export function shipmentEvents(rows: any[], today: string): CalendarEvent[] {
     ].filter(Boolean);
     out.push({
       id: `sevk-${s.id}`,
+      ref: { kind: "sevkiyat", id: s.id, eventId: `sevk-${s.id}` },
       date,
       time: s.shipment_time ? String(s.shipment_time).slice(0, 5) : null,
       category: "sevkiyat",
@@ -213,6 +217,7 @@ export function paymentFollowupEvents(rows: any[], today: string): CalendarEvent
     const st = statusFor(date, done, today);
     out.push({
       id: `vade-${p.id}`,
+      ref: { kind: isIn ? "tahsilat" : "odeme", id: p.id, eventId: `vade-${p.id}`, isIn },
       date,
       category: isIn ? "tahsilat" : "odeme",
       title: p.contact_name || (isIn ? "Tahsilat" : "Ödeme"),
@@ -243,6 +248,7 @@ export function transporterEvents(rows: any[], today: string): CalendarEvent[] {
     const st = statusFor(date, done, today);
     out.push({
       id: `nak-${t.id}`,
+      ref: { kind: "nakliye", id: t.id, eventId: `nak-${t.id}` },
       date,
       category: "nakliye",
       title: t.transporter_name || "Nakliyeci",
@@ -273,6 +279,7 @@ export function checkEvents(rows: any[], today: string): CalendarEvent[] {
     const st = statusFor(date, done, today);
     out.push({
       id: `cek-${c.id}`,
+      ref: { kind: "cek", id: c.id, eventId: `cek-${c.id}`, isIn },
       date,
       category: "cek",
       title: `${isIn ? "Alınan" : "Verilen"} Çek · ${c.company_name || "-"}`,
@@ -297,6 +304,7 @@ export function taxEvents(rows: any[], today: string): CalendarEvent[] {
     const st = statusFor(date, done, today);
     out.push({
       id: `vergi-${r.id}`,
+      ref: { kind: "vergi", id: r.id, eventId: `vergi-${r.id}` },
       date,
       category: "vergi",
       title: `${r.tax_type || "Vergi"} Son Ödeme`,
@@ -323,6 +331,7 @@ export function loanInstallmentEvents(loans: any[], today: string): CalendarEven
       const st = statusFor(date, done, today);
       out.push({
         id: `kredi-${i.id}`,
+        ref: { kind: "kredi", id: i.id, eventId: `kredi-${i.id}`, loanId: l.id },
         date,
         category: "kredi",
         title: `${l.bank_name || "Banka"} · ${l.loan_name || "Kredi"}`,
@@ -363,6 +372,7 @@ export function rentEvents(rows: any[], today: string): CalendarEvent[] {
       const st = statusFor(date, done, today);
       out.push({
         id: `kira-${r.id}-${period}`,
+        ref: { kind: "kira", id: `${r.id}-${period}`, eventId: `kira-${r.id}-${period}`, rentId: r.id, period, isIn },
         date,
         category: "kira",
         title: `${isIn ? "Kira Tahsilatı" : "Kira Ödemesi"} · ${r.title || "-"}`,
@@ -388,7 +398,7 @@ export function rentEvents(rows: any[], today: string): CalendarEvent[] {
 
 export function vehicleEvents(rows: any[], today: string): CalendarEvent[] {
   const out: CalendarEvent[] = [];
-  const fields: { key: string; title: string }[] = [
+  const fields: { key: "insurance_date" | "license_date" | "inspection_date"; title: string }[] = [
     { key: "insurance_date", title: "Trafik Sigortası Son Gün" },
     { key: "license_date", title: "Kasko Bitiş Günü" },
     { key: "inspection_date", title: "Araç Muayene Son Gün" },
@@ -400,6 +410,7 @@ export function vehicleEvents(rows: any[], today: string): CalendarEvent[] {
       const expired = date < today;
       out.push({
         id: `arac-${v.id}-${f.key}`,
+        ref: { kind: "arac", id: v.id, eventId: `arac-${v.id}-${f.key}`, vehicleField: f.key },
         date,
         category: "arac",
         title: f.title,

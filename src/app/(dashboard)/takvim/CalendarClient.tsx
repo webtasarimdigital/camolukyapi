@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   CalendarDays,
@@ -30,6 +30,9 @@ import {
 } from "./events";
 import { usePlaceName } from "@/components/ui/DestinationLink";
 import { DailyNotes } from "./DailyNotes";
+import { EventModal } from "./EventModal";
+import { useRouter } from "next/navigation";
+import { TASK_STATUS_META, isTaskOpen, type AssignableUser, type Task } from "@/lib/tasks/types";
 import type { CalendarNote } from "./notes-types";
 
 /** Sevk yerini gösterir: koordinatsa "Beşiktaş / İstanbul", değilse yazıldığı gibi. */
@@ -106,10 +109,43 @@ interface Props {
   initialNotes?: CalendarNote[];
   userName?: string;
   canDeleteAllNotes?: boolean;
+  initialTasks?: Task[];
+  users?: AssignableUser[];
+  canManageTasks?: boolean;
+  currentUserId?: string;
+  initialDate?: string;
 }
 
-export function CalendarClient({ events, today, categories, initialNotes = [], userName = "", canDeleteAllNotes = false }: Props) {
+export function CalendarClient({
+  events,
+  today,
+  categories,
+  initialNotes = [],
+  userName = "",
+  canDeleteAllNotes = false,
+  initialTasks = [],
+  users = [],
+  canManageTasks = false,
+  currentUserId = "",
+  initialDate,
+}: Props) {
+  const router = useRouter();
   const [notes, setNotes] = useState<CalendarNote[]>(initialNotes);
+  const [tasks, setTasks] = useState<Task[]>(initialTasks);
+  useEffect(() => setTasks(initialTasks), [initialTasks]);
+  const [openEventId, setOpenEventId] = useState<string | null>(null);
+  const tasksByEvent = useMemo(() => {
+    const m = new Map<string, Task[]>();
+    for (const t of tasks) {
+      const k = t.ref?.eventId;
+      if (!k) continue;
+      const arr = m.get(k) || [];
+      arr.push(t);
+      m.set(k, arr);
+    }
+    return m;
+  }, [tasks]);
+  const openEvent = openEventId ? events.find((e) => e.id === openEventId) || null : null;
   const notesByDay = useMemo(() => {
     const m = new Map<string, { open: number; total: number }>();
     for (const n of notes) {
@@ -121,8 +157,12 @@ export function CalendarClient({ events, today, categories, initialNotes = [], u
     return m;
   }, [notes]);
   const [ty, tm] = today.split("-").map(Number);
-  const [view, setView] = useState<{ y: number; m: number }>({ y: ty, m: tm });
-  const [selected, setSelected] = useState<string>(today);
+  const startDay = initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate) ? initialDate : today;
+  const [view, setView] = useState<{ y: number; m: number }>(() => {
+    const [sy, sm] = startDay.split("-").map(Number);
+    return { y: sy || ty, m: sm || tm };
+  });
+  const [selected, setSelected] = useState<string>(startDay);
   const [active, setActive] = useState<Set<CalendarCategory>>(new Set(categories));
   const [showDone, setShowDone] = useState(true);
 
@@ -393,6 +433,14 @@ export function CalendarClient({ events, today, categories, initialNotes = [], u
                       );
                     })}
                     {sum.length > 4 && <span className="text-[10px] text-text-muted font-semibold pl-1">+{sum.length - 4} tür daha</span>}
+                    {(() => {
+                      const n = list.reduce((s, ev) => s + (tasksByEvent.get(ev.id) || []).filter((t) => isTaskOpen(t.status)).length, 0);
+                      return n > 0 ? (
+                        <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold truncate bg-blue-50 text-blue-700 border border-blue-200">
+                          👤 {n} Görev
+                        </span>
+                      ) : null;
+                    })()}
                     {notesByDay.get(key) && (
                       <span
                         className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold truncate border border-dashed ${
@@ -504,7 +552,7 @@ export function CalendarClient({ events, today, categories, initialNotes = [], u
                     </div>
                     <div className="space-y-1.5">
                       {items.map((e) => (
-                        <EventCard key={e.id} e={e} />
+                        <EventCard key={e.id} e={e} tasks={tasksByEvent.get(e.id) || []} onOpen={() => setOpenEventId(e.id)} />
                       ))}
                     </div>
                   </div>
@@ -521,7 +569,7 @@ export function CalendarClient({ events, today, categories, initialNotes = [], u
               </div>
               <div className="max-h-[260px] overflow-y-auto divide-y divide-border">
                 {overdue.slice(0, 50).map((e) => (
-                  <MiniRow key={e.id} e={e} onClick={() => goToDay(e.date)} dateLabel={shortDate(e.date)} danger />
+                  <MiniRow key={e.id} e={e} onClick={() => { goToDay(e.date); setOpenEventId(e.id); }} dateLabel={shortDate(e.date)} danger />
                 ))}
               </div>
             </div>
@@ -535,12 +583,26 @@ export function CalendarClient({ events, today, categories, initialNotes = [], u
             <div className="max-h-[260px] overflow-y-auto divide-y divide-border">
               {upcoming.length === 0 && <div className="p-4 text-xs text-text-muted text-center">Önümüzdeki 7 günde bekleyen iş yok</div>}
               {upcoming.map((e) => (
-                <MiniRow key={e.id} e={e} onClick={() => goToDay(e.date)} dateLabel={relativeLabel(e.date, today) || shortDate(e.date)} />
+                <MiniRow key={e.id} e={e} onClick={() => { goToDay(e.date); setOpenEventId(e.id); }} dateLabel={relativeLabel(e.date, today) || shortDate(e.date)} />
               ))}
             </div>
           </div>
         </div>
       </div>
+
+      {/* ── Olay Detayı / Görev Ata Popup ── */}
+      {openEvent && (
+        <EventModal
+          event={openEvent}
+          tasks={tasksByEvent.get(openEvent.id) || []}
+          users={users}
+          canManage={canManageTasks}
+          currentUserId={currentUserId}
+          onClose={() => setOpenEventId(null)}
+          onTasksChanged={(updater) => setTasks((prev) => updater(prev))}
+          onSourceCompleted={() => router.refresh()}
+        />
+      )}
 
       {/* ── Günlük Notlar ── */}
       <div id="gunluk-notlar" className="scroll-mt-4">
@@ -569,12 +631,15 @@ function StatusBadge({ e }: { e: CalendarEvent }) {
   return <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${cls}`}>{e.statusLabel}</span>;
 }
 
-function EventCard({ e }: { e: CalendarEvent }) {
+function EventCard({ e, tasks, onOpen }: { e: CalendarEvent; tasks: Task[]; onOpen: () => void }) {
   const meta = CATEGORY_META[e.category];
+  const shown = [...tasks].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)).slice(0, 2);
   return (
-    <Link
-      href={e.href}
-      className={`group block rounded-xl border border-border bg-white hover:shadow-sm hover:border-brand-gold/60 transition p-2.5 border-l-4 ${meta.bar} ${
+    <button
+      type="button"
+      onClick={onOpen}
+      title="Detay, görev ata, tamamla"
+      className={`group block w-full text-left rounded-xl border border-border bg-white hover:shadow-sm hover:border-brand-gold/60 transition p-2.5 border-l-4 cursor-pointer ${meta.bar} ${
         e.status === "done" ? "opacity-60" : ""
       }`}
     >
@@ -597,7 +662,17 @@ function EventCard({ e }: { e: CalendarEvent }) {
           <StatusBadge e={e} />
         </div>
       </div>
-    </Link>
+      {shown.length > 0 && (
+        <div className="flex flex-wrap gap-1 mt-1.5">
+          {shown.map((t) => (
+            <span key={t.id} className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${TASK_STATUS_META[t.status].badge}`}>
+              👤 {t.assignee_name} · {t.status}
+            </span>
+          ))}
+          {tasks.length > 2 && <span className="text-[10px] text-text-muted font-semibold">+{tasks.length - 2}</span>}
+        </div>
+      )}
+    </button>
   );
 }
 

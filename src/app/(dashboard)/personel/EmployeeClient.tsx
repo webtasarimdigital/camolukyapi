@@ -1,13 +1,8 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { Employee } from "@/lib/data/types";
-import {
-  actionSaveEmployee,
-  actionDeleteEmployee,
-  actionGetEmployeeTransactions,
-  actionSaveEmployeeTransaction,
-} from "@/lib/data/actions";
+import { actionSaveEmployee, actionDeleteEmployee } from "@/lib/data/actions";
 import { formatCurrency } from "@/lib/formatters";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
@@ -31,33 +26,13 @@ import {
   Download,
   ShieldCheck,
   ShieldAlert,
-  X,
 } from "lucide-react";
 import { EmployeeDetailDrawer } from "./EmployeeDetailDrawer";
-
-interface AdvanceRow {
-  key: string;
-  date: string;
-  amount: string;
-  source: "resmi" | "gayriresmi";
-  desc: string;
-  legacy?: boolean;
-}
-
-function todayIso() {
-  return new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Istanbul" });
-}
-
-function newAdvanceRow(partial: Partial<AdvanceRow> = {}): AdvanceRow {
-  return {
-    key: Math.random().toString(36).slice(2),
-    date: todayIso(),
-    amount: "",
-    source: "resmi",
-    desc: "",
-    ...partial,
-  };
-}
+import { QuickTransactionModal } from "./QuickTransactionModal";
+import { LeaveFormModal } from "./LeaveFormModal";
+import { getExternalLeaves, deleteExternalLeave, type ExternalLeave } from "./external-leave-actions";
+import { parseLeave, printLeaveForm, leaveRangeText, leaveDurationText } from "./leave-utils";
+import type { EmployeeTransaction } from "@/lib/data/types";
 
 interface Props {
   initialItems: Employee[];
@@ -78,11 +53,20 @@ export function EmployeeClient({ initialItems, userName }: Props) {
   const [formInsuranceStatus, setFormInsuranceStatus] = useState<"sigortali" | "sigortasiz">("sigortali");
   const [isPending, startTransition] = useTransition();
 
-  // Düzenle modalı: parçalı (tarihli) avans satırları
-  const [advRows, setAdvRows] = useState<AdvanceRow[]>([]);
-  const [existingAdvSum, setExistingAdvSum] = useState(0);
-  const [existingAdvCount, setExistingAdvCount] = useState(0);
-  const [advLoading, setAdvLoading] = useState(false);
+  // Satırdaki hızlı "Avans Ekle" / "İzin Ekle" pencereleri
+  const [quickTx, setQuickTx] = useState<{ employee: Employee; type: "avans" | "izin" } | null>(null);
+  // İzin formu (günlük/saatlik + yazdır). employee=null → isim elle yazılır
+  const [leaveModal, setLeaveModal] = useState<{ employee: Employee | null } | null>(null);
+  const [externalLeaves, setExternalLeaves] = useState<ExternalLeave[]>([]);
+  const [showExternal, setShowExternal] = useState(false);
+  function loadExternal() {
+    getExternalLeaves().then(setExternalLeaves).catch(() => {});
+  }
+  useEffect(() => {
+    loadExternal();
+  }, []);
+  // Düzenle: yıllık izin hakkı (kullanılan + kalan)
+  const [formLeaveEntitlement, setFormLeaveEntitlement] = useState<number | "">(14);
 
   const filtered = items.filter((item) => {
     if (insuranceFilter === "sigortali" && item.insurance_status !== "sigortali") return false;
@@ -104,9 +88,7 @@ export function EmployeeClient({ initialItems, userName }: Props) {
     setFormOfficialSalary("");
     setFormUnofficialSalary("");
     setFormInsuranceStatus("sigortali");
-    setAdvRows([]);
-    setExistingAdvSum(0);
-    setExistingAdvCount(0);
+    setFormLeaveEntitlement(14);
     setIsModalOpen(true);
   }
 
@@ -115,35 +97,12 @@ export function EmployeeClient({ initialItems, userName }: Props) {
     setFormOfficialSalary(item.official_salary ?? "");
     setFormUnofficialSalary(item.unofficial_salary ?? "");
     setFormInsuranceStatus(item.insurance_status || (item.is_insured === false ? "sigortasiz" : "sigortali"));
-    setAdvRows([]);
-    setExistingAdvSum(0);
-    setExistingAdvCount(0);
+    setFormLeaveEntitlement((Number(item.used_leave_days) || 0) + (Number(item.remaining_leave_days) || 0));
     setIsModalOpen(true);
-
-    // Mevcut tarihli avansları yükle; tarihsiz (eski elle girilmiş) toplam varsa satır olarak öner
-    setAdvLoading(true);
-    actionGetEmployeeTransactions(item.id)
-      .then((txs) => {
-        const advs = (txs || []).filter((t) => t.type === "avans");
-        const sum = advs.reduce((s, t) => s + (Number(t.amount) || 0), 0);
-        setExistingAdvSum(sum);
-        setExistingAdvCount(advs.length);
-        const legacy = Math.round(((Number(item.total_advances) || 0) - sum) * 100) / 100;
-        if (legacy > 0) {
-          setAdvRows([
-            newAdvanceRow({
-              amount: String(legacy),
-              desc: "Önceki toplam avans (tarihsiz kayıt)",
-              legacy: true,
-            }),
-          ]);
-        }
-      })
-      .finally(() => setAdvLoading(false));
   }
 
-  function updateAdvRow(key: string, patch: Partial<AdvanceRow>) {
-    setAdvRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  function handleQuickSaved(updated: Employee) {
+    setItems((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
   }
 
   function handleCopyIban(iban: string, e: React.MouseEvent) {
@@ -171,29 +130,7 @@ export function EmployeeClient({ initialItems, userName }: Props) {
     startTransition(async () => {
       const res = await actionSaveEmployee(formData);
       if (res.success && res.employee) {
-        let savedEmployee = res.employee;
-
-        // Parçalı avans satırlarını tarih ve ödeme kanalıyla hareket olarak kaydet
-        const validRows = advRows.filter((r) => (parseFloat(r.amount) || 0) > 0 && r.date);
-        if (validRows.length > 0) {
-          let added = 0;
-          let failed = 0;
-          for (const r of validRows) {
-            const fd = new FormData();
-            fd.set("employee_id", savedEmployee.id);
-            fd.set("type", "avans");
-            fd.set("transaction_date", r.date);
-            fd.set("amount", String(parseFloat(r.amount)));
-            fd.set("payment_source", r.source);
-            fd.set("description", r.desc.trim());
-            const tr = await actionSaveEmployeeTransaction(fd);
-            if (tr.success) added += parseFloat(r.amount);
-            else failed++;
-          }
-          savedEmployee = { ...savedEmployee, total_advances: existingAdvSum + added };
-          if (failed > 0) toast.error(`${failed} avans satırı kaydedilemedi.`);
-          else toast.success(`${validRows.length} avans kaydı tarihleriyle eklendi.`);
-        }
+        const savedEmployee = res.employee;
 
         setItems((prev) => {
           const idx = prev.findIndex((i) => i.id === savedEmployee.id);
@@ -257,6 +194,13 @@ export function EmployeeClient({ initialItems, userName }: Props) {
         </div>
 
         <div className="flex items-center gap-2.5">
+          <button
+            onClick={() => setLeaveModal({ employee: null })}
+            className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+            title="İsmi elle yazarak izin gir ve izin formu yazdır (sistemde olmayan kişiler dahil)"
+          >
+            <Palmtree size={15} /> İzin Formu Oluştur
+          </button>
           <button
             onClick={handleExportEmployeesExcel}
             className="flex items-center gap-1.5 bg-surface hover:bg-neutral-100 text-text border border-border px-3.5 py-2 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
@@ -373,7 +317,7 @@ export function EmployeeClient({ initialItems, userName }: Props) {
                 <th className="py-3 px-4 text-right">Kalan Net Maaş</th>
                 <th className="py-3 px-4 text-center">İzin (Kullanılan / Kalan)</th>
                 <th className="py-3 px-4">Genel Bilgi / Not</th>
-                <th className="py-3 px-4 text-center w-16">İşlem</th>
+                <th className="py-3 px-4 text-center">İşlem</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -449,8 +393,8 @@ export function EmployeeClient({ initialItems, userName }: Props) {
                         <span className="font-semibold text-text">
                           {item.used_leave_days} gün
                         </span>
-                        <span className="text-text-muted ml-1">
-                          / {item.remaining_leave_days} gün kaldı
+                        <span className={`ml-1 ${Number(item.remaining_leave_days) < 0 ? "text-rose-700 font-black" : "text-text-muted"}`}>
+                          / {item.remaining_leave_days} gün {Number(item.remaining_leave_days) < 0 ? "(hak aşıldı)" : "kaldı"}
                         </span>
                       </td>
                       <td className="py-3 px-4 max-w-xs truncate text-text-muted">
@@ -458,6 +402,20 @@ export function EmployeeClient({ initialItems, userName }: Props) {
                       </td>
                       <td className="py-3 px-4 text-center">
                         <div className="flex items-center justify-center gap-1">
+                          <button
+                            onClick={() => setQuickTx({ employee: item, type: "avans" })}
+                            className="flex items-center gap-0.5 px-2 py-1 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition whitespace-nowrap cursor-pointer"
+                            title="Tarihli avans ekle (Resmi / Elden)"
+                          >
+                            <Wallet size={12} /> + Avans
+                          </button>
+                          <button
+                            onClick={() => setLeaveModal({ employee: item })}
+                            className="flex items-center gap-0.5 px-2 py-1 rounded-lg text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition whitespace-nowrap cursor-pointer mr-1"
+                            title="Tarihli izin ekle"
+                          >
+                            <Palmtree size={12} /> + İzin
+                          </button>
                           <button
                             onClick={() => setDetailEmployee(item)}
                             className="p-1 rounded text-blue-600 hover:bg-blue-50 transition"
@@ -670,155 +628,38 @@ export function EmployeeClient({ initialItems, userName }: Props) {
                     <div className="w-full border border-amber-200 rounded-lg px-3 py-2 bg-amber-50/60 font-bold text-sm text-amber-950">
                       {formatCurrency(Number(editingItem?.total_advances) || 0)}
                     </div>
-                    <span className="text-[10px] text-text-muted">Aşağıdan tarihli & parçalı ekleyin</span>
+                    <span className="text-[10px] text-text-muted">Avans, listedeki &quot;+ Avans&quot; butonundan eklenir</span>
                   </div>
                 </div>
               </div>
 
-              {/* Parçalı Avans Girişi (Tarih + Resmi/Gayriresmi) */}
-              <div className="bg-amber-50/50 p-3 rounded-xl border border-amber-200 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="text-[11px] font-bold text-amber-900 uppercase flex items-center gap-1.5">
-                    <Wallet size={13} /> Parçalı Avans Girişi
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setAdvRows((prev) => [...prev, newAdvanceRow()])}
-                    className="flex items-center gap-1 text-[11px] font-bold bg-amber-600 hover:bg-amber-700 text-white px-2.5 py-1 rounded-lg transition cursor-pointer"
-                  >
-                    <Plus size={12} /> Avans Satırı Ekle
-                  </button>
-                </div>
-
-                {editingItem && (
-                  <div className="text-[11px] text-amber-900/80">
-                    {advLoading
-                      ? "Mevcut avanslar yükleniyor…"
-                      : `Kayıtlı ${existingAdvCount} tarihli avans: ${formatCurrency(existingAdvSum)} — tüm dökümü göz (👁) simgesinden görebilirsiniz.`}
-                  </div>
-                )}
-
-                {advRows.length === 0 && (
-                  <div className="text-[11px] text-text-muted italic">
-                    Yeni avans vermek için &quot;Avans Satırı Ekle&quot;ye basın. Her satıra ayrı tarih ve ödeme kanalı girebilirsiniz.
-                  </div>
-                )}
-
-                {advRows.map((r) => (
-                  <div
-                    key={r.key}
-                    className={`grid grid-cols-12 gap-2 items-end bg-white rounded-lg border p-2 ${r.legacy ? "border-amber-400" : "border-amber-200"}`}
-                  >
-                    {r.legacy && (
-                      <div className="col-span-12 text-[10px] font-semibold text-amber-800">
-                        ⚠️ Bu tutar daha önce tarihsiz girilmiş. Doğru tarihi ve kanalı seçip kaydedin (silerseniz toplamdan düşer).
-                      </div>
-                    )}
-                    <div className="col-span-6 sm:col-span-3">
-                      <label className="block text-[10px] font-semibold text-text-muted mb-0.5">Tarih</label>
-                      <input
-                        type="date"
-                        value={r.date}
-                        onChange={(e) => updateAdvRow(r.key, { date: e.target.value })}
-                        className="w-full border border-border rounded-md px-2 py-1.5 text-xs bg-white outline-none focus:border-amber-500"
-                      />
-                    </div>
-                    <div className="col-span-6 sm:col-span-3">
-                      <label className="block text-[10px] font-semibold text-text-muted mb-0.5">Tutar (₺)</label>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        value={r.amount}
-                        onChange={(e) => updateAdvRow(r.key, { amount: e.target.value })}
-                        placeholder="5000"
-                        className="w-full border border-border rounded-md px-2 py-1.5 text-xs bg-white outline-none focus:border-amber-500 font-bold"
-                      />
-                    </div>
-                    <div className="col-span-12 sm:col-span-3">
-                      <label className="block text-[10px] font-semibold text-text-muted mb-0.5">Ödeme Kanalı</label>
-                      <div className="grid grid-cols-2 gap-1">
-                        <button
-                          type="button"
-                          onClick={() => updateAdvRow(r.key, { source: "resmi" })}
-                          className={`py-1.5 rounded-md text-[10px] font-bold border transition cursor-pointer ${
-                            r.source === "resmi" ? "bg-blue-600 text-white border-blue-600" : "bg-white text-blue-900 border-border hover:bg-blue-50"
-                          }`}
-                        >
-                          🏦 Resmi
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateAdvRow(r.key, { source: "gayriresmi" })}
-                          className={`py-1.5 rounded-md text-[10px] font-bold border transition cursor-pointer ${
-                            r.source === "gayriresmi" ? "bg-amber-600 text-white border-amber-600" : "bg-white text-amber-900 border-border hover:bg-amber-50"
-                          }`}
-                        >
-                          💵 Elden
-                        </button>
-                      </div>
-                    </div>
-                    <div className="col-span-10 sm:col-span-2">
-                      <label className="block text-[10px] font-semibold text-text-muted mb-0.5">Açıklama</label>
-                      <input
-                        type="text"
-                        value={r.desc}
-                        onChange={(e) => updateAdvRow(r.key, { desc: e.target.value })}
-                        placeholder="Not"
-                        className="w-full border border-border rounded-md px-2 py-1.5 text-xs bg-white outline-none focus:border-amber-500"
-                      />
-                    </div>
-                    <div className="col-span-2 sm:col-span-1 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => setAdvRows((prev) => prev.filter((x) => x.key !== r.key))}
-                        className="p-1.5 rounded-md text-text-muted hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                        title="Satırı kaldır"
-                      >
-                        <X size={14} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-
-                {advRows.length > 0 && (
-                  <div className="flex justify-between text-[11px] font-bold text-amber-900 pt-1 border-t border-amber-200">
-                    <span>
-                      Eklenecek: {formatCurrency(advRows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0))}
-                      {" "}(Resmi {formatCurrency(advRows.filter((r) => r.source === "resmi").reduce((s, r) => s + (parseFloat(r.amount) || 0), 0))}
-                      {" "}• Elden {formatCurrency(advRows.filter((r) => r.source === "gayriresmi").reduce((s, r) => s + (parseFloat(r.amount) || 0), 0))})
-                    </span>
-                    <span>
-                      Yeni Toplam: {formatCurrency(existingAdvSum + advRows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0))}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {/* İzin Takibi */}
-              <div className="bg-surface/80 p-3 rounded-xl border border-border grid grid-cols-2 gap-3">
+              {/* İzin Hakkı (izin girişi listedeki "+ İzin" butonundan yapılır) */}
+              <div className="bg-surface/80 p-3 rounded-xl border border-border grid grid-cols-2 gap-3 items-end">
                 <div>
-                  <label className="block font-semibold text-text mb-1">Kullanılan İzin (Gün)</label>
+                  <label className="block font-semibold text-text mb-1">Yıllık İzin Hakkı (Gün)</label>
                   <input
                     type="number"
-                    step="any"
-                    name="used_leave_days"
-                    defaultValue={editingItem?.used_leave_days || 0}
-                    placeholder="0"
-                    className="w-full border border-border rounded-lg px-3 py-2 bg-white outline-none focus:border-brand-navy"
+                    step="0.5"
+                    min="0"
+                    value={formLeaveEntitlement}
+                    onChange={(e) => setFormLeaveEntitlement(e.target.value === "" ? "" : parseFloat(e.target.value))}
+                    className="w-full border border-border rounded-lg px-3 py-2 bg-white outline-none focus:border-brand-navy font-bold"
                   />
                 </div>
-                <div>
-                  <label className="block font-semibold text-text mb-1">Kalan Yıllık İzin (Gün)</label>
-                  <input
-                    type="number"
-                    step="any"
-                    name="remaining_leave_days"
-                    defaultValue={editingItem?.remaining_leave_days ?? 14}
-                    placeholder="14"
-                    className="w-full border border-border rounded-lg px-3 py-2 bg-white outline-none focus:border-brand-navy font-bold text-emerald-800"
-                  />
+                <div className="text-[11px] text-text-muted pb-2">
+                  Kullanılan: <b className="text-text">{editingItem?.used_leave_days || 0} gün</b> · Kalan:{" "}
+                  {(() => {
+                    const rem = (Number(formLeaveEntitlement) || 0) - (Number(editingItem?.used_leave_days) || 0);
+                    return <b className={rem < 0 ? "text-rose-700" : "text-emerald-700"}>{rem} gün</b>;
+                  })()}
+                  <div className="text-[10px] mt-0.5">İzin, listedeki &quot;+ İzin&quot; butonundan eklenir</div>
                 </div>
+                <input type="hidden" name="used_leave_days" value={editingItem?.used_leave_days || 0} />
+                <input
+                  type="hidden"
+                  name="remaining_leave_days"
+                  value={(Number(formLeaveEntitlement) || 0) - (Number(editingItem?.used_leave_days) || 0)}
+                />
               </div>
 
               <div>
@@ -851,6 +692,101 @@ export function EmployeeClient({ initialItems, userName }: Props) {
             </form>
           </div>
         </div>
+      )}
+
+      {/* SİSTEMDE OLMAYAN KİŞİLERİN İZİN FORMLARI */}
+      {externalLeaves.length > 0 && (
+        <div className="bg-white rounded-2xl border border-border overflow-hidden">
+          <button
+            onClick={() => setShowExternal((v) => !v)}
+            className="w-full flex items-center justify-between px-4 py-3 bg-surface/60 hover:bg-surface text-left cursor-pointer"
+          >
+            <span className="text-xs font-black text-text uppercase flex items-center gap-1.5">
+              <Palmtree size={14} className="text-emerald-600" /> Sistemde Olmayan Kişilerin İzin Formları ({externalLeaves.length})
+            </span>
+            <span className="text-[11px] font-bold text-brand-navy">{showExternal ? "Gizle ▲" : "Göster ▼"}</span>
+          </button>
+          {showExternal && (
+            <table className="w-full text-xs">
+              <thead className="bg-white border-t border-border text-text-muted uppercase font-semibold">
+                <tr>
+                  <th className="py-2 px-4 text-left">Ad Soyad</th>
+                  <th className="py-2 px-4 text-left">Görev</th>
+                  <th className="py-2 px-4 text-left">İzin</th>
+                  <th className="py-2 px-4 text-left">Tarih</th>
+                  <th className="py-2 px-4 text-left">Süre</th>
+                  <th className="py-2 px-4 text-center">İşlem</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {externalLeaves.map((x) => {
+                  const tx = { id: x.id, transaction_date: x.transaction_date, days: x.days, description: x.description, type: "izin" } as EmployeeTransaction;
+                  const meta = parseLeave(tx);
+                  return (
+                    <tr key={x.id} className="hover:bg-surface/50">
+                      <td className="py-2 px-4 font-bold text-text">{x.full_name}</td>
+                      <td className="py-2 px-4 text-text-muted">{x.position || "-"}</td>
+                      <td className="py-2 px-4">{meta.type}{meta.mode === "saatlik" ? " · Saatlik" : ""}</td>
+                      <td className="py-2 px-4">{leaveRangeText(meta)}</td>
+                      <td className="py-2 px-4 font-bold">{leaveDurationText(meta)}</td>
+                      <td className="py-2 px-4 text-center whitespace-nowrap">
+                        <button
+                          onClick={() =>
+                            printLeaveForm({
+                              employee: { full_name: x.full_name, position: x.position, phone: x.phone } as Employee,
+                              tx,
+                              preparedBy: userName,
+                            })
+                          }
+                          className="px-2 py-1 rounded-lg text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 cursor-pointer mr-1"
+                        >
+                          🖨️ Yazdır
+                        </button>
+                        <button
+                          onClick={async () => {
+                            if (!confirm("Bu izin formu kaydı silinsin mi?")) return;
+                            const r = await deleteExternalLeave(x.id);
+                            if (r.success) setExternalLeaves((p) => p.filter((y) => y.id !== x.id));
+                            else toast.error(r.error || "Silinemedi.");
+                          }}
+                          className="p-1 rounded text-rose-400 hover:text-rose-600 cursor-pointer"
+                          title="Sil"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
+      {/* İZİN GİR & FORM YAZDIR */}
+      {leaveModal && (
+        <LeaveFormModal
+          employees={items}
+          initialEmployee={leaveModal.employee}
+          preparedBy={userName}
+          onClose={() => setLeaveModal(null)}
+          onSavedEmployee={(updated) => {
+            setItems((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+            if (detailEmployee?.id === updated.id) setDetailEmployee(updated);
+          }}
+          onSavedExternal={loadExternal}
+        />
+      )}
+
+      {/* HIZLI AVANS / İZİN EKLE */}
+      {quickTx && (
+        <QuickTransactionModal
+          employee={quickTx.employee}
+          type={quickTx.type}
+          onClose={() => setQuickTx(null)}
+          onSaved={handleQuickSaved}
+        />
       )}
 
       {/* PERSONEL DETAY DRAWER */}

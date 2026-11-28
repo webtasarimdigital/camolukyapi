@@ -462,7 +462,8 @@ export async function actionSaveEmployee(formData: FormData) {
     }
     const total_advances = parseFloat(formData.get("total_advances") as string) || 0;
     const used_leave_days = parseFloat(formData.get("used_leave_days") as string) || 0;
-    const remaining_leave_days = parseFloat(formData.get("remaining_leave_days") as string) || 14;
+    const remainingRaw = parseFloat(formData.get("remaining_leave_days") as string);
+    const remaining_leave_days = Number.isFinite(remainingRaw) ? remainingRaw : 14;
     const notes = (formData.get("notes") as string) || "";
     const insurance_status = (formData.get("insurance_status") as "sigortali" | "sigortasiz") || undefined;
 

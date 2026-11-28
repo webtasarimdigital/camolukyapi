@@ -82,7 +82,8 @@ export async function middleware(request: NextRequest) {
         pathname.startsWith("/depo-takip") ||
         pathname.startsWith("/sevkiyat") ||
         pathname.startsWith("/kiriklar") ||
-        pathname.startsWith("/takvim");
+        pathname.startsWith("/takvim") ||
+        pathname.startsWith("/gorevler");
       if (!isAllowedDepo && pathname !== "/login") {
         const url = request.nextUrl.clone();
         url.pathname = "/depo-takip";
@@ -93,7 +94,8 @@ export async function middleware(request: NextRequest) {
       const isAllowedSofor =
         pathname.startsWith("/sevkiyat") ||
         pathname.startsWith("/otobil-gps") ||
-        pathname.startsWith("/takvim");
+        pathname.startsWith("/takvim") ||
+        pathname.startsWith("/gorevler");
       if (!isAllowedSofor && pathname !== "/login") {
         const url = request.nextUrl.clone();
         url.pathname = "/sevkiyat";
@@ -123,6 +125,7 @@ export async function middleware(request: NextRequest) {
         "/stok",
         "/arama",
         "/takvim",
+        "/gorevler",
       ];
       const isAllowed = allowedSatis.some((r) => pathname.startsWith(r));
       if (!isAllowed && pathname !== "/login") {

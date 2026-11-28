@@ -98,6 +98,12 @@ const navItems: NavItem[] = [
     allowedRoles: ["admin", "muhasebe1", "satis", "depo", "sofor"],
   },
   {
+    href: "/gorevler",
+    label: "Görevlerim",
+    icon: ClipboardList,
+    allowedRoles: ["admin", "muhasebe1", "satis", "depo", "sofor"],
+  },
+  {
     href: "/sevkiyat",
     label: "Sevkiyat & Yükleme",
     icon: Truck,
@@ -283,9 +289,10 @@ const navItems: NavItem[] = [
 interface SidebarProps {
   userRole?: string;
   onCloseMobile?: () => void;
+  openTaskCount?: number;
 }
 
-export function Sidebar({ userRole = "admin", onCloseMobile }: SidebarProps) {
+export function Sidebar({ userRole = "admin", onCloseMobile, openTaskCount = 0 }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
   const supabase = createClient();
@@ -525,6 +532,11 @@ export function Sidebar({ userRole = "admin", onCloseMobile }: SidebarProps) {
             >
               <Icon size={16} className="flex-shrink-0" />
               <span className="flex-1 truncate">{item.label}</span>
+              {item.href === "/gorevler" && openTaskCount > 0 && (
+                <span className="min-w-[18px] h-[18px] px-1 flex items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-black">
+                  {openTaskCount}
+                </span>
+              )}
               {item.badge && !active && (
                 <span className="text-[10px] bg-brand-gold/20 text-brand-gold px-1.5 py-0.5 rounded font-semibold">
                   {item.badge}
