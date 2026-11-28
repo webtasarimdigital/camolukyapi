@@ -96,6 +96,7 @@ function revalidateAll(ref?: TaskSourceRef) {
       arac: "/otobil-gps",
     };
     if (ref && map[ref.kind]) revalidatePath(map[ref.kind]);
+    if (ref?.kind === "kira") revalidatePath("/ortak-cari");
   } catch {}
 }
 

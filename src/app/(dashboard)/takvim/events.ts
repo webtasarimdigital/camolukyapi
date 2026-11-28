@@ -389,7 +389,7 @@ export function rentEvents(rows: any[], today: string): CalendarEvent[] {
           : st === "overdue"
           ? "Gecikti"
           : "Bekliyor",
-        href: "/kiralar",
+        href: isIn ? "/ortak-cari#toplanacak-kiralar" : "/kiralar",
       });
     }
   }

@@ -14,6 +14,9 @@ import { PartnerCard } from "./PartnerCard";
 import { PartnerNotesSection, NoteItem } from "./PartnerNotesSection";
 import { PartnerRentShareCard } from "./PartnerRentShareCard";
 import { getRents } from "@/lib/data/store";
+import { RentClient } from "../kiralar/RentClient";
+import { RentExpensesSection } from "./RentExpensesSection";
+import { getRentExpenses } from "./rent-expense-actions";
 
 export default async function OrtakCariPage() {
   const supabase = await createClient();
@@ -77,6 +80,7 @@ export default async function OrtakCariPage() {
 
   // Sabit kira gelirlerini çek
   const rents = await getRents();
+  const rentExpenses = await getRentExpenses();
 
   // Tüm hareketleri ve notları çek
   const { data: rawLedgerData } = await supabase
@@ -325,6 +329,26 @@ export default async function OrtakCariPage() {
 
       {/* ŞİRKET SABİT KİRA GELİRLERİ & ORTAK PAYLAŞIMI */}
       <PartnerRentShareCard rents={rents} partners={partners} />
+
+      {/* TOPLANACAK KİRALAR (Kira gelirleri — tahsilat & parça ödeme takibi) */}
+      <div id="toplanacak-kiralar" className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-xs scroll-mt-4">
+        <RentClient
+          fixedType="toplanan"
+          embedded
+          initialItems={rents.filter((r) => r.type === "toplanan")}
+          userRole={activeRole}
+          userName={cookieStore.get("app_user_name")?.value || "Yönetici"}
+        />
+      </div>
+
+      {/* KİRA MASRAFLARI (aidat, tamir, vergi ...) */}
+      <div id="kira-masraflari" className="bg-white rounded-2xl border border-rose-200 p-5 shadow-xs scroll-mt-4">
+        <RentExpensesSection
+          rents={rents.filter((r) => r.type === "toplanan")}
+          partners={partners.map((p) => ({ id: p.id, name: p.name }))}
+          initialExpenses={rentExpenses}
+        />
+      </div>
 
       {/* ORTAKLAR ARASI ÖZEL NOT DEFTERİ (Projeden Bağımsız) */}
       <PartnerNotesSection partners={partners} notes={parsedNotes} />

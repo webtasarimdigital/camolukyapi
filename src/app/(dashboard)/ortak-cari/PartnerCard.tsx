@@ -123,7 +123,7 @@ export function PartnerCard({
             <div className="p-3 bg-purple-50/70 rounded-xl border border-purple-200">
               <div className="flex items-center gap-1 text-purple-950 font-semibold mb-1 text-[11px]">
                 <Gem size={13} className="text-purple-600" />
-                <span>Şahsi Gelir / Kira:</span>
+                <span>Şahsi Gelir / Kâr:</span>
               </div>
               <div className="text-sm font-black text-purple-900 tabular-nums">
                 {formatCurrency(sahsiGelir)}

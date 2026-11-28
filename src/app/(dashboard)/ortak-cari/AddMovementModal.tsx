@@ -46,7 +46,7 @@ export default function AddMovementModal({
   );
 
   const [splitBoth, setSplitBoth] = useState(true);
-  const [category, setCategory] = useState("kira");
+  const [category, setCategory] = useState("kar_dagitimi");
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [notes, setNotes] = useState("");
@@ -95,8 +95,9 @@ export default function AddMovementModal({
   const handleTypeChange = (type: typeof movementType) => {
     setMovementType(type);
     if (type === "sahsi_gelir") {
-      setCategory("kira");
-      if (!reason || reason === "Cari Hareket") setReason("Dükkan / Mülk Kirası");
+      // Kira gelirleri artık aşağıdaki "Toplanacak Kiralar" bölümünde takip ediliyor
+      setCategory("kar_dagitimi");
+      if (!reason || reason === "Cari Hareket" || reason.includes("Kira")) setReason("Kâr Payı / Hak Ediş");
     } else if (type === "partner_to_company") {
       setCategory("sermaye");
       if (!reason || reason.includes("Kira")) setReason("Firmaya Masraf / Sermaye Katkısı");
@@ -118,7 +119,7 @@ export default function AddMovementModal({
       case "company_to_partner":
         return "Firmadan Aldığı (Şahsi Çekim / Avans)";
       case "sahsi_gelir":
-        return "Şahsi Gelir & Kâr (Kira / Kâr Payı)";
+        return "Şahsi Gelir & Kâr Payı";
       case "partner_to_partner":
         return "Ortaklar Arası Şahsi Borç";
       default:
@@ -400,10 +401,10 @@ export default function AddMovementModal({
                 >
                   <div className="flex items-center gap-1.5 font-bold text-xs text-purple-900 mb-1">
                     <Gem size={16} className="text-purple-600 shrink-0" />
-                    <span>Şahsi Gelir / Kira</span>
+                    <span>Şahsi Gelir / Kâr Payı</span>
                   </div>
                   <p className="text-[10.5px] text-purple-800/80 leading-snug">
-                    Kira, kâr payı veya hak ediş kazancı (Şirkete borç değildir, adamlara kâr yazar).
+                    Kâr payı veya hak ediş kazancı (şirkete borç değildir). Kira gelirleri sayfanın altındaki “Toplanacak Kiralar” bölümündedir.
                   </p>
                 </button>
               </div>
@@ -518,7 +519,7 @@ export default function AddMovementModal({
                 </div>
                 {movementType === "sahsi_gelir" && splitBoth && amount && !isNaN(parseFloat(amount)) && (
                   <p className="text-[10.5px] text-purple-800 mt-1">
-                    Toplam Gelen Kira: <b>{formatCurrency(parseFloat(amount) * 2)}</b> (Ahmet: {formatCurrency(parseFloat(amount))}, Mehmet: {formatCurrency(parseFloat(amount))})
+                    Toplam: <b>{formatCurrency(parseFloat(amount) * 2)}</b> (Ahmet: {formatCurrency(parseFloat(amount))}, Mehmet: {formatCurrency(parseFloat(amount))})
                   </p>
                 )}
               </div>
@@ -544,7 +545,7 @@ export default function AddMovementModal({
                 Kategori
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                {MOVEMENT_CATEGORIES.map((cat) => (
+                {MOVEMENT_CATEGORIES.filter((cat) => cat.key !== "kira").map((cat) => (
                   <button
                     key={cat.key}
                     type="button"
@@ -576,7 +577,7 @@ export default function AddMovementModal({
                 type="text"
                 required
                 disabled={loading}
-                placeholder="Örn: Dükkan Kirası, Kamyonet Mazotu, Acil Seramik Bedeli vb."
+                placeholder="Örn: Kâr payı, Kamyonet Mazotu, Acil Seramik Bedeli vb."
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 className="w-full border border-border rounded-xl px-3 py-2 text-xs font-medium text-text focus:ring-2 focus:ring-brand-gold focus:outline-none"

@@ -237,7 +237,7 @@ const navItems: NavItem[] = [
       },
       {
         href: "/kiralar",
-        label: "Kiralar (Gelir/Gider)",
+        label: "Kiralar (Ödenecek)",
         icon: Building2,
       },
       {

@@ -42,6 +42,7 @@ export default async function KiralarPage() {
 
   return (
     <RentClient
+      fixedType="verilen"
       initialItems={items}
       userRole={userRole}
       userName={userName}

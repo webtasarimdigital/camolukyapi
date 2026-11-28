@@ -31,12 +31,16 @@ interface Props {
   initialItems: Rent[];
   userRole: string;
   userName: string;
+  /** Sadece bir tür göster: "verilen" = ödenecek kiralar (Finans > Kiralar), "toplanan" = toplanacak kiralar (Ortak Cari) */
+  fixedType?: "toplanan" | "verilen";
+  /** Başka bir sayfanın içinde gösteriliyorsa (Ortak Cari) */
+  embedded?: boolean;
 }
 
-export function RentClient({ initialItems, userName }: Props) {
+export function RentClient({ initialItems, userName, fixedType, embedded = false }: Props) {
   const [items, setItems] = useState<Rent[]>(initialItems);
   const [search, setSearch] = useState("");
-  const [typeTab, setTypeTab] = useState<"all" | "toplanan" | "verilen">("all");
+  const [typeTab, setTypeTab] = useState<"all" | "toplanan" | "verilen">(fixedType || "all");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<Rent | null>(null);
   const [detailRent, setDetailRent] = useState<Rent | null>(null);
@@ -218,17 +222,28 @@ export function RentClient({ initialItems, userName }: Props) {
       {/* Üst Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-text flex items-center gap-2">
-            <Building2 className="text-brand-navy" size={24} />
-            Kira Yönetimi
-          </h1>
+          {embedded ? (
+            <h2 className="text-base font-bold text-text flex items-center gap-2">
+              <Building2 className="text-emerald-700" size={20} />
+              {fixedType === "toplanan" ? "Toplanacak Kiralar (Kira Gelirleri)" : fixedType === "verilen" ? "Ödenecek Kiralar" : "Kira Yönetimi"}
+            </h2>
+          ) : (
+            <h1 className="text-xl font-bold text-text flex items-center gap-2">
+              <Building2 className="text-brand-navy" size={24} />
+              {fixedType === "verilen" ? "Ödenecek Kiralar" : fixedType === "toplanan" ? "Toplanacak Kiralar" : "Kira Yönetimi"}
+            </h1>
+          )}
           <p className="text-xs text-text-muted mt-0.5">
-            Toplanan kira gelirleri (kiraya verilenler) ve verilen kira giderleri (dükkan, depo vb.) ayrı ayrı takibi
+            {fixedType === "verilen"
+              ? "Şirketin ödediği kiralar (dükkan, depo vb.). Toplanacak kira gelirleri Ortak Finans (Cari) sayfasındadır."
+              : fixedType === "toplanan"
+              ? "Kiraya verilen mülklerden toplanacak aylık kiralar — tahsilat ve parça ödeme takibi"
+              : "Toplanan kira gelirleri (kiraya verilenler) ve verilen kira giderleri (dükkan, depo vb.) ayrı ayrı takibi"}
           </p>
         </div>
 
         <div className="flex items-center gap-2.5">
-          <div className="flex bg-surface p-1 rounded-xl border border-border">
+          <div className={`flex bg-surface p-1 rounded-xl border border-border ${fixedType ? "hidden" : ""}`}>
             <button
               onClick={() => setTypeTab("all")}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
@@ -267,7 +282,7 @@ export function RentClient({ initialItems, userName }: Props) {
             onClick={handleOpenNew}
             className="flex items-center gap-1.5 bg-brand-gold hover:bg-brand-gold-light text-brand-navy px-4 py-2 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
           >
-            <Plus size={16} /> + Yeni Kira Tanımla
+            <Plus size={16} /> {fixedType === "verilen" ? "+ Ödenecek Kira Ekle" : fixedType === "toplanan" ? "+ Toplanacak Kira Ekle" : "+ Yeni Kira Tanımla"}
           </button>
         </div>
       </div>
@@ -312,8 +327,8 @@ export function RentClient({ initialItems, userName }: Props) {
       </div>
 
       {/* KPI KARTLARI */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white p-4 rounded-2xl border border-emerald-200 shadow-xs">
+      <div className={`grid grid-cols-1 gap-4 ${fixedType ? "sm:grid-cols-1" : "sm:grid-cols-3"}`}>
+        <div className={`bg-white p-4 rounded-2xl border border-emerald-200 shadow-xs ${fixedType === "verilen" ? "hidden" : ""}`}>
           <span className="text-xs font-bold text-emerald-800 flex items-center gap-1.5">
             <ArrowDownLeft size={15} /> Toplanan Kira Gelirleri (Aylık)
           </span>
@@ -323,7 +338,7 @@ export function RentClient({ initialItems, userName }: Props) {
           </p>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-rose-200 shadow-xs">
+        <div className={`bg-white p-4 rounded-2xl border border-rose-200 shadow-xs ${fixedType === "toplanan" ? "hidden" : ""}`}>
           <span className="text-xs font-bold text-rose-800 flex items-center gap-1.5">
             <ArrowUpRight size={15} /> Verilen Kira Giderleri (Aylık)
           </span>
@@ -333,7 +348,7 @@ export function RentClient({ initialItems, userName }: Props) {
           </p>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-border shadow-xs">
+        <div className={`bg-white p-4 rounded-2xl border border-border shadow-xs ${fixedType ? "hidden" : ""}`}>
           <span className="text-xs font-bold text-text-muted flex items-center gap-1.5">
             <Wallet size={15} className="text-brand-navy" /> Net Kira Dengesi
           </span>
@@ -515,14 +530,23 @@ export function RentClient({ initialItems, userName }: Props) {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-text mb-1">Kira Türü *</label>
-                  <select
-                    name="type"
-                    defaultValue={editingItem?.type || "toplanan"}
-                    className="w-full border border-border rounded-lg px-3 py-2 bg-surface outline-none focus:bg-white font-bold"
-                  >
-                    <option value="toplanan">Toplanan (Kira Geliri)</option>
-                    <option value="verilen">Verilen (Kira Gideri)</option>
-                  </select>
+                  {fixedType ? (
+                    <>
+                      <input type="hidden" name="type" value={fixedType} />
+                      <div className="w-full border border-border rounded-lg px-3 py-2 bg-surface font-bold">
+                        {fixedType === "toplanan" ? "Toplanan (Kira Geliri)" : "Verilen (Kira Gideri / Ödenecek)"}
+                      </div>
+                    </>
+                  ) : (
+                    <select
+                      name="type"
+                      defaultValue={editingItem?.type || "toplanan"}
+                      className="w-full border border-border rounded-lg px-3 py-2 bg-surface outline-none focus:bg-white font-bold"
+                    >
+                      <option value="toplanan">Toplanan (Kira Geliri)</option>
+                      <option value="verilen">Verilen (Kira Gideri)</option>
+                    </select>
+                  )}
                 </div>
                 <div>
                   <label className="block font-semibold text-text mb-1">Ödeme Günü (Ayın Kaçı) *</label>
