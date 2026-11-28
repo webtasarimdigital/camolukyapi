@@ -20,6 +20,7 @@ import {
   vehicleEvents,
 } from "./events";
 import { CalendarClient } from "./CalendarClient";
+import { getCalendarNotes } from "./notes-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -50,15 +51,18 @@ export default async function TakvimPage() {
 
   const { data: profileData } = await supabase
     .from("profiles")
-    .select("role")
+    .select("role, full_name")
     .eq("id", user.id)
     .single();
-  const profile = profileData as { role?: string } | null;
+  const profile = profileData as { role?: string; full_name?: string } | null;
 
   const cookieStore = await cookies();
   const cookieRole = cookieStore.get("app_active_role")?.value;
   const isActualAdmin = profile?.role === "admin";
   const role = isActualAdmin ? cookieRole || "admin" : profile?.role || "depo";
+  const userName = isActualAdmin
+    ? cookieStore.get("app_user_name")?.value || profile?.full_name || "Yönetici"
+    : profile?.full_name || "Kullanıcı";
 
   const allowed = ROLE_SOURCES[role];
   if (!allowed) redirect("/dashboard");
@@ -66,7 +70,7 @@ export default async function TakvimPage() {
 
   const today = todayKey();
 
-  const [shipments, followups, transporters, vehicles, checks, taxes, loans, rents] = await Promise.all([
+  const [shipments, followups, transporters, vehicles, checks, taxes, loans, rents, notes] = await Promise.all([
     has("sevkiyat") ? safe(getShipments, []) : Promise.resolve([]),
     has("tahsilat") || has("odeme") ? safe(getPaymentFollowups, []) : Promise.resolve([]),
     has("nakliye") ? safe(getTransporters, []) : Promise.resolve([]),
@@ -75,6 +79,7 @@ export default async function TakvimPage() {
     has("vergi") ? safe(getTaxRecords, []) : Promise.resolve([]),
     has("kredi") ? safe(getBankLoans, []) : Promise.resolve([]),
     has("kira") ? safe(getRents, []) : Promise.resolve([]),
+    safe(getCalendarNotes, []),
   ]);
 
   const events: CalendarEvent[] = [
@@ -88,5 +93,14 @@ export default async function TakvimPage() {
     ...rentEvents(rents as any[], today),
   ].filter((e) => allowed.includes(e.category));
 
-  return <CalendarClient events={events} today={today} categories={allowed} />;
+  return (
+    <CalendarClient
+      events={events}
+      today={today}
+      categories={allowed}
+      initialNotes={notes}
+      userName={userName}
+      canDeleteAllNotes={role === "admin" || role === "muhasebe1"}
+    />
+  );
 }

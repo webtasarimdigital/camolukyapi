@@ -28,6 +28,27 @@ import {
   CATEGORY_META,
   CATEGORY_ORDER,
 } from "./events";
+import { usePlaceName } from "@/components/ui/DestinationLink";
+import { DailyNotes } from "./DailyNotes";
+import type { CalendarNote } from "./notes-types";
+
+/** Sevk yerini gösterir: koordinatsa "Beşiktaş / İstanbul", değilse yazıldığı gibi. */
+function PlaceText({ raw }: { raw: string }) {
+  const { coords, place, loading } = usePlaceName(raw);
+  if (!coords) return <>{raw}</>;
+  if (place) return <>{place.short}</>;
+  return <>{loading ? "Konum…" : "Konum"}</>;
+}
+
+function subtitleWithPlace(e: CalendarEvent) {
+  if (!e.place) return e.subtitle || null;
+  return (
+    <>
+      📍 <PlaceText raw={e.place} />
+      {e.subtitle ? ` · ${e.subtitle}` : ""}
+    </>
+  );
+}
 
 const CATEGORY_ICON: Record<CalendarCategory, any> = {
   sevkiyat: Truck,
@@ -82,9 +103,23 @@ interface Props {
   events: CalendarEvent[];
   today: string;
   categories: CalendarCategory[];
+  initialNotes?: CalendarNote[];
+  userName?: string;
+  canDeleteAllNotes?: boolean;
 }
 
-export function CalendarClient({ events, today, categories }: Props) {
+export function CalendarClient({ events, today, categories, initialNotes = [], userName = "", canDeleteAllNotes = false }: Props) {
+  const [notes, setNotes] = useState<CalendarNote[]>(initialNotes);
+  const notesByDay = useMemo(() => {
+    const m = new Map<string, { open: number; total: number }>();
+    for (const n of notes) {
+      const v = m.get(n.date) || { open: 0, total: 0 };
+      v.total++;
+      if (n.status === "Bekliyor" || n.status === "İşleme Alındı") v.open++;
+      m.set(n.date, v);
+    }
+    return m;
+  }, [notes]);
   const [ty, tm] = today.split("-").map(Number);
   const [view, setView] = useState<{ y: number; m: number }>({ y: ty, m: tm });
   const [selected, setSelected] = useState<string>(today);
@@ -358,6 +393,15 @@ export function CalendarClient({ events, today, categories }: Props) {
                       );
                     })}
                     {sum.length > 4 && <span className="text-[10px] text-text-muted font-semibold pl-1">+{sum.length - 4} tür daha</span>}
+                    {notesByDay.get(key) && (
+                      <span
+                        className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold truncate border border-dashed ${
+                          notesByDay.get(key)!.open > 0 ? "border-brand-gold text-amber-800 bg-amber-50" : "border-border text-text-muted opacity-60"
+                        }`}
+                      >
+                        📝 {notesByDay.get(key)!.total} Not
+                      </span>
+                    )}
                   </div>
 
                   {/* Mobil: renkli noktalar */}
@@ -365,6 +409,7 @@ export function CalendarClient({ events, today, categories }: Props) {
                     {sum.map(({ cat }) => (
                       <span key={cat} className={`w-1.5 h-1.5 rounded-full ${CATEGORY_META[cat].dot}`} />
                     ))}
+                    {notesByDay.get(key) && <span className="w-1.5 h-1.5 rounded-sm bg-brand-gold" />}
                   </div>
                 </button>
               );
@@ -397,7 +442,15 @@ export function CalendarClient({ events, today, categories }: Props) {
                     {n} {CATEGORY_META[cat].plural}
                   </span>
                 ))}
-                {allDay.length === 0 && <span className="text-[11px] text-slate-300">Bu gün için kayıt yok</span>}
+                {notesByDay.get(selected) && (
+                  <button
+                    onClick={() => document.getElementById("gunluk-notlar")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                    className="flex items-center gap-1 bg-brand-gold/20 text-brand-gold px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer hover:bg-brand-gold/30"
+                  >
+                    📝 {notesByDay.get(selected)!.total} Not
+                  </button>
+                )}
+                {allDay.length === 0 && !notesByDay.get(selected) && <span className="text-[11px] text-slate-300">Bu gün için kayıt yok</span>}
               </div>
               {(dayIn > 0 || dayOut > 0) && (
                 <div className="grid grid-cols-2 gap-2 mt-3">
@@ -488,6 +541,20 @@ export function CalendarClient({ events, today, categories }: Props) {
           </div>
         </div>
       </div>
+
+      {/* ── Günlük Notlar ── */}
+      <div id="gunluk-notlar" className="scroll-mt-4">
+        <DailyNotes
+          notes={notes}
+          setNotes={setNotes}
+          selected={selected}
+          today={today}
+          viewMonth={monthPrefix}
+          onSelectDate={goToDay}
+          userName={userName}
+          canDeleteAll={canDeleteAllNotes}
+        />
+      </div>
     </div>
   );
 }
@@ -517,7 +584,7 @@ function EventCard({ e }: { e: CalendarEvent }) {
             {e.time && <span className="text-[10px] font-black text-brand-navy bg-surface px-1.5 py-0.5 rounded">{e.time}</span>}
             <span className={`text-xs font-bold truncate ${e.status === "done" ? "line-through" : ""}`}>{e.title}</span>
           </div>
-          {e.subtitle && <div className="text-[11px] text-text-muted truncate mt-0.5">{e.subtitle}</div>}
+          {(e.subtitle || e.place) && <div className="text-[11px] text-text-muted truncate mt-0.5">{subtitleWithPlace(e)}</div>}
           {e.detail && <div className="text-[10px] text-text-muted/80 truncate mt-0.5">{e.detail}</div>}
         </div>
         <div className="flex flex-col items-end gap-1 flex-shrink-0">
@@ -542,7 +609,11 @@ function MiniRow({ e, onClick, dateLabel, danger }: { e: CalendarEvent; onClick:
       <span className={`w-2 h-2 rounded-full flex-shrink-0 ${meta.dot}`} />
       <span className="flex-1 min-w-0">
         <span className="block text-xs font-semibold text-text truncate">{e.title}</span>
-        <span className="block text-[10px] text-text-muted truncate">{meta.label}{e.subtitle ? ` · ${e.subtitle}` : ""}</span>
+        <span className="block text-[10px] text-text-muted truncate">
+          {meta.label}
+          {e.subtitle || e.place ? " · " : ""}
+          {subtitleWithPlace(e)}
+        </span>
       </span>
       {e.amount != null && e.amount > 0 && (
         <span className={`text-[11px] font-bold tabular-nums ${e.direction === "in" ? "text-emerald-700" : "text-rose-700"}`}>{money(e.amount)}</span>

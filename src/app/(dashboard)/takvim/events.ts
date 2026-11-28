@@ -27,6 +27,7 @@ export interface CalendarEvent {
   status: CalendarStatus;
   statusLabel: string;
   href: string;
+  place?: string | null; // Ham sevk yeri (koordinat ise ekranda semt adına çevrilir)
 }
 
 export const CATEGORY_META: Record<
@@ -180,7 +181,6 @@ export function shipmentEvents(rows: any[], today: string): CalendarEvent[] {
     const done = s.status === "Teslim Edildi";
     const st = statusFor(date, done, today);
     const parts = [
-      s.destination,
       s.m2 ? `${num(s.m2).toLocaleString("tr-TR")} m²` : null,
       s.pallet_count ? `${s.pallet_count} palet` : null,
       s.vehicle_plate ? `🚚 ${s.vehicle_plate}` : null,
@@ -193,6 +193,7 @@ export function shipmentEvents(rows: any[], today: string): CalendarEvent[] {
       title: s.customer_name || "Sevkiyat",
       subtitle: parts.join(" · "),
       detail: s.receipt_no ? `Fiş: ${s.receipt_no}` : undefined,
+      place: s.destination || null,
       status: st,
       statusLabel: done ? "Teslim Edildi" : st === "overdue" ? `Gecikti · ${s.status}` : s.status || "Bekliyor",
       href: "/sevkiyat",
