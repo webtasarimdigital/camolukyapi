@@ -2,7 +2,12 @@
 
 import { useState, useTransition } from "react";
 import { Employee } from "@/lib/data/types";
-import { actionSaveEmployee, actionDeleteEmployee } from "@/lib/data/actions";
+import {
+  actionSaveEmployee,
+  actionDeleteEmployee,
+  actionGetEmployeeTransactions,
+  actionSaveEmployeeTransaction,
+} from "@/lib/data/actions";
 import { formatCurrency } from "@/lib/formatters";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
@@ -24,8 +29,35 @@ import {
   Copy,
   Check,
   Download,
+  ShieldCheck,
+  ShieldAlert,
+  X,
 } from "lucide-react";
 import { EmployeeDetailDrawer } from "./EmployeeDetailDrawer";
+
+interface AdvanceRow {
+  key: string;
+  date: string;
+  amount: string;
+  source: "resmi" | "gayriresmi";
+  desc: string;
+  legacy?: boolean;
+}
+
+function todayIso() {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Istanbul" });
+}
+
+function newAdvanceRow(partial: Partial<AdvanceRow> = {}): AdvanceRow {
+  return {
+    key: Math.random().toString(36).slice(2),
+    date: todayIso(),
+    amount: "",
+    source: "resmi",
+    desc: "",
+    ...partial,
+  };
+}
 
 interface Props {
   initialItems: Employee[];
@@ -36,16 +68,27 @@ interface Props {
 export function EmployeeClient({ initialItems, userName }: Props) {
   const [items, setItems] = useState<Employee[]>(initialItems);
   const [search, setSearch] = useState("");
+  const [insuranceFilter, setInsuranceFilter] = useState<"all" | "sigortali" | "sigortasiz">("all");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<Employee | null>(null);
   const [detailEmployee, setDetailEmployee] = useState<Employee | null>(null);
   const [copiedIban, setCopiedIban] = useState<string | null>(null);
   const [formOfficialSalary, setFormOfficialSalary] = useState<number | "">("");
   const [formUnofficialSalary, setFormUnofficialSalary] = useState<number | "">("");
+  const [formInsuranceStatus, setFormInsuranceStatus] = useState<"sigortali" | "sigortasiz">("sigortali");
   const [isPending, startTransition] = useTransition();
 
+  // Düzenle modalı: parçalı (tarihli) avans satırları
+  const [advRows, setAdvRows] = useState<AdvanceRow[]>([]);
+  const [existingAdvSum, setExistingAdvSum] = useState(0);
+  const [existingAdvCount, setExistingAdvCount] = useState(0);
+  const [advLoading, setAdvLoading] = useState(false);
+
   const filtered = items.filter((item) => {
-    const q = search.toLowerCase();
+    if (insuranceFilter === "sigortali" && item.insurance_status !== "sigortali") return false;
+    if (insuranceFilter === "sigortasiz" && item.insurance_status !== "sigortasiz") return false;
+    const q = search.toLowerCase().trim();
+    if (!q) return true;
     return (
       item.full_name.toLowerCase().includes(q) ||
       item.position.toLowerCase().includes(q) ||
@@ -60,6 +103,10 @@ export function EmployeeClient({ initialItems, userName }: Props) {
     setEditingItem(null);
     setFormOfficialSalary("");
     setFormUnofficialSalary("");
+    setFormInsuranceStatus("sigortali");
+    setAdvRows([]);
+    setExistingAdvSum(0);
+    setExistingAdvCount(0);
     setIsModalOpen(true);
   }
 
@@ -67,7 +114,36 @@ export function EmployeeClient({ initialItems, userName }: Props) {
     setEditingItem(item);
     setFormOfficialSalary(item.official_salary ?? "");
     setFormUnofficialSalary(item.unofficial_salary ?? "");
+    setFormInsuranceStatus(item.insurance_status || (item.is_insured === false ? "sigortasiz" : "sigortali"));
+    setAdvRows([]);
+    setExistingAdvSum(0);
+    setExistingAdvCount(0);
     setIsModalOpen(true);
+
+    // Mevcut tarihli avansları yükle; tarihsiz (eski elle girilmiş) toplam varsa satır olarak öner
+    setAdvLoading(true);
+    actionGetEmployeeTransactions(item.id)
+      .then((txs) => {
+        const advs = (txs || []).filter((t) => t.type === "avans");
+        const sum = advs.reduce((s, t) => s + (Number(t.amount) || 0), 0);
+        setExistingAdvSum(sum);
+        setExistingAdvCount(advs.length);
+        const legacy = Math.round(((Number(item.total_advances) || 0) - sum) * 100) / 100;
+        if (legacy > 0) {
+          setAdvRows([
+            newAdvanceRow({
+              amount: String(legacy),
+              desc: "Önceki toplam avans (tarihsiz kayıt)",
+              legacy: true,
+            }),
+          ]);
+        }
+      })
+      .finally(() => setAdvLoading(false));
+  }
+
+  function updateAdvRow(key: string, patch: Partial<AdvanceRow>) {
+    setAdvRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   }
 
   function handleCopyIban(iban: string, e: React.MouseEvent) {
@@ -95,14 +171,38 @@ export function EmployeeClient({ initialItems, userName }: Props) {
     startTransition(async () => {
       const res = await actionSaveEmployee(formData);
       if (res.success && res.employee) {
+        let savedEmployee = res.employee;
+
+        // Parçalı avans satırlarını tarih ve ödeme kanalıyla hareket olarak kaydet
+        const validRows = advRows.filter((r) => (parseFloat(r.amount) || 0) > 0 && r.date);
+        if (validRows.length > 0) {
+          let added = 0;
+          let failed = 0;
+          for (const r of validRows) {
+            const fd = new FormData();
+            fd.set("employee_id", savedEmployee.id);
+            fd.set("type", "avans");
+            fd.set("transaction_date", r.date);
+            fd.set("amount", String(parseFloat(r.amount)));
+            fd.set("payment_source", r.source);
+            fd.set("description", r.desc.trim());
+            const tr = await actionSaveEmployeeTransaction(fd);
+            if (tr.success) added += parseFloat(r.amount);
+            else failed++;
+          }
+          savedEmployee = { ...savedEmployee, total_advances: existingAdvSum + added };
+          if (failed > 0) toast.error(`${failed} avans satırı kaydedilemedi.`);
+          else toast.success(`${validRows.length} avans kaydı tarihleriyle eklendi.`);
+        }
+
         setItems((prev) => {
-          const idx = prev.findIndex((i) => i.id === res.employee!.id);
+          const idx = prev.findIndex((i) => i.id === savedEmployee.id);
           if (idx !== -1) {
             const next = [...prev];
-            next[idx] = res.employee!;
+            next[idx] = savedEmployee;
             return next;
           }
-          return [res.employee!, ...prev];
+          return [savedEmployee, ...prev];
         });
         toast.success(editingItem ? "Personel bilgileri güncellendi!" : "Yeni personel kaydedildi!");
         setIsModalOpen(false);
@@ -118,6 +218,7 @@ export function EmployeeClient({ initialItems, userName }: Props) {
     const rows = filtered.map((item, idx) => ({
       "Sıra": idx + 1,
       "Personel Adı": item.full_name,
+      "Sigorta Durumu": item.insurance_status === "sigortali" ? "Sigortalı" : "Sigortasız",
       "Görevi / Pozisyon": item.position,
       "Telefon": item.phone,
       "İşe Başlama Tarihi": item.start_date || "-",
@@ -137,6 +238,9 @@ export function EmployeeClient({ initialItems, userName }: Props) {
     XLSX.writeFile(wb, `Personel_Listesi_${new Date().toISOString().split("T")[0]}.xlsx`);
     toast.success("Personel listesi Excel olarak indirildi.");
   }
+
+  const insuredCount = items.filter((i) => i.insurance_status === "sigortali").length;
+  const uninsuredCount = items.filter((i) => i.insurance_status === "sigortasiz").length;
 
   return (
     <div className="space-y-6">
@@ -177,7 +281,9 @@ export function EmployeeClient({ initialItems, userName }: Props) {
             <UserCheck size={15} className="text-blue-600" /> Toplam Personel
           </span>
           <p className="text-2xl font-black text-text mt-1">{items.length} Çalışan</p>
-          <p className="text-[11px] text-text-muted mt-0.5">Aktif bordrolu kadro</p>
+          <p className="text-[11px] text-text-muted mt-0.5">
+            <span className="text-emerald-700 font-bold">{insuredCount} Sigortalı</span> • <span className="text-slate-600 font-semibold">{uninsuredCount} Sigortasız</span>
+          </p>
         </div>
 
         <div className="bg-white p-4 rounded-2xl border border-border shadow-xs">
@@ -199,9 +305,9 @@ export function EmployeeClient({ initialItems, userName }: Props) {
         </div>
       </div>
 
-      {/* Arama */}
-      <div className="bg-white p-4 rounded-2xl border border-border flex items-center justify-between shadow-xs">
-        <div className="relative flex-1 max-w-md">
+      {/* Arama ve Sigorta Filtresi */}
+      <div className="bg-white p-4 rounded-2xl border border-border flex flex-wrap items-center justify-between gap-3 shadow-xs">
+        <div className="relative flex-1 min-w-[240px] max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" size={16} />
           <input
             type="text"
@@ -210,6 +316,45 @@ export function EmployeeClient({ initialItems, userName }: Props) {
             placeholder="Personel adı, görev veya telefon ara..."
             className="w-full pl-9 pr-3 py-2 bg-surface border border-border rounded-xl text-xs outline-none focus:border-brand-navy"
           />
+        </div>
+
+        {/* Sigorta Durumu Filtre Butonları */}
+        <div className="flex items-center gap-1.5 bg-surface p-1 rounded-xl border border-border">
+          <button
+            type="button"
+            onClick={() => setInsuranceFilter("all")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+              insuranceFilter === "all"
+                ? "bg-white text-brand-navy shadow-xs border border-border/80"
+                : "text-text-muted hover:text-text"
+            }`}
+          >
+            Tümü ({items.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setInsuranceFilter("sigortali")}
+            className={`flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+              insuranceFilter === "sigortali"
+                ? "bg-emerald-600 text-white shadow-xs"
+                : "text-emerald-800 hover:bg-emerald-50"
+            }`}
+          >
+            <ShieldCheck size={13} />
+            Sigortalılar ({insuredCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setInsuranceFilter("sigortasiz")}
+            className={`flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+              insuranceFilter === "sigortasiz"
+                ? "bg-slate-700 text-white shadow-xs"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            <ShieldAlert size={13} />
+            Sigortasızlar ({uninsuredCount})
+          </button>
         </div>
       </div>
 
@@ -246,11 +391,22 @@ export function EmployeeClient({ initialItems, userName }: Props) {
                     <tr key={item.id} className="hover:bg-surface/50 transition">
                       <td className="py-3 px-4 font-bold text-text">
                         <div className="flex items-center gap-2">
-                          <div className="w-7 h-7 rounded-full bg-brand-navy/10 text-brand-navy font-bold flex items-center justify-center text-xs">
+                          <div className="w-7 h-7 rounded-full bg-brand-navy/10 text-brand-navy font-bold flex items-center justify-center text-xs shrink-0">
                             {item.full_name.charAt(0)}
                           </div>
                           <div>
-                            <div>{item.full_name}</div>
+                            <div className="flex items-center gap-2">
+                              <span>{item.full_name}</span>
+                              {item.insurance_status === "sigortali" ? (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  <ShieldCheck size={10} className="text-emerald-600" /> Sigortalı
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                                  <ShieldAlert size={10} className="text-slate-400" /> Sigortasız
+                                </span>
+                              )}
+                            </div>
                             {item.iban && (
                               <button
                                 type="button"
@@ -412,6 +568,49 @@ export function EmployeeClient({ initialItems, userName }: Props) {
                 />
               </div>
 
+              {/* Sigorta Durumu */}
+              <div>
+                <label className="block font-semibold text-text mb-1">Sigorta Durumu</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label
+                    className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer transition ${
+                      formInsuranceStatus === "sigortali"
+                        ? "border-emerald-600 bg-emerald-50/70 text-emerald-950 font-bold"
+                        : "border-border bg-surface text-text-muted hover:bg-white"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="insurance_status"
+                      value="sigortali"
+                      checked={formInsuranceStatus === "sigortali"}
+                      onChange={() => setFormInsuranceStatus("sigortali")}
+                      className="accent-emerald-600"
+                    />
+                    <ShieldCheck size={14} className="text-emerald-600" />
+                    <span>Sigortalı (SGK Aktif)</span>
+                  </label>
+                  <label
+                    className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer transition ${
+                      formInsuranceStatus === "sigortasiz"
+                        ? "border-slate-600 bg-slate-100 text-slate-900 font-bold"
+                        : "border-border bg-surface text-text-muted hover:bg-white"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="insurance_status"
+                      value="sigortasiz"
+                      checked={formInsuranceStatus === "sigortasiz"}
+                      onChange={() => setFormInsuranceStatus("sigortasiz")}
+                      className="accent-slate-600"
+                    />
+                    <ShieldAlert size={14} className="text-slate-400" />
+                    <span>Sigortasız</span>
+                  </label>
+                </div>
+              </div>
+
               {/* Maaş Bölümü (Resmi + Gayriresmi + Toplam) */}
               <div className="bg-surface/80 p-3 rounded-xl border border-border space-y-3">
                 <div className="text-[11px] font-bold text-text-muted uppercase">Maaş & Ödeme Dağılımı</div>
@@ -466,17 +665,134 @@ export function EmployeeClient({ initialItems, userName }: Props) {
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-amber-900 mb-1">Alınan Avans Tutarı (₺)</label>
-                    <input
-                      type="number"
-                      step="any"
-                      name="total_advances"
-                      defaultValue={editingItem?.total_advances || 0}
-                      placeholder="0"
-                      className="w-full border border-amber-300 rounded-lg px-3 py-2 bg-white outline-none focus:border-amber-600 font-bold text-sm text-amber-950"
-                    />
+                    <label className="block font-bold text-amber-900 mb-1">Alınan Avans Toplamı (₺)</label>
+                    <input type="hidden" name="total_advances" value={editingItem?.total_advances || 0} />
+                    <div className="w-full border border-amber-200 rounded-lg px-3 py-2 bg-amber-50/60 font-bold text-sm text-amber-950">
+                      {formatCurrency(Number(editingItem?.total_advances) || 0)}
+                    </div>
+                    <span className="text-[10px] text-text-muted">Aşağıdan tarihli & parçalı ekleyin</span>
                   </div>
                 </div>
+              </div>
+
+              {/* Parçalı Avans Girişi (Tarih + Resmi/Gayriresmi) */}
+              <div className="bg-amber-50/50 p-3 rounded-xl border border-amber-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[11px] font-bold text-amber-900 uppercase flex items-center gap-1.5">
+                    <Wallet size={13} /> Parçalı Avans Girişi
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAdvRows((prev) => [...prev, newAdvanceRow()])}
+                    className="flex items-center gap-1 text-[11px] font-bold bg-amber-600 hover:bg-amber-700 text-white px-2.5 py-1 rounded-lg transition cursor-pointer"
+                  >
+                    <Plus size={12} /> Avans Satırı Ekle
+                  </button>
+                </div>
+
+                {editingItem && (
+                  <div className="text-[11px] text-amber-900/80">
+                    {advLoading
+                      ? "Mevcut avanslar yükleniyor…"
+                      : `Kayıtlı ${existingAdvCount} tarihli avans: ${formatCurrency(existingAdvSum)} — tüm dökümü göz (👁) simgesinden görebilirsiniz.`}
+                  </div>
+                )}
+
+                {advRows.length === 0 && (
+                  <div className="text-[11px] text-text-muted italic">
+                    Yeni avans vermek için &quot;Avans Satırı Ekle&quot;ye basın. Her satıra ayrı tarih ve ödeme kanalı girebilirsiniz.
+                  </div>
+                )}
+
+                {advRows.map((r) => (
+                  <div
+                    key={r.key}
+                    className={`grid grid-cols-12 gap-2 items-end bg-white rounded-lg border p-2 ${r.legacy ? "border-amber-400" : "border-amber-200"}`}
+                  >
+                    {r.legacy && (
+                      <div className="col-span-12 text-[10px] font-semibold text-amber-800">
+                        ⚠️ Bu tutar daha önce tarihsiz girilmiş. Doğru tarihi ve kanalı seçip kaydedin (silerseniz toplamdan düşer).
+                      </div>
+                    )}
+                    <div className="col-span-6 sm:col-span-3">
+                      <label className="block text-[10px] font-semibold text-text-muted mb-0.5">Tarih</label>
+                      <input
+                        type="date"
+                        value={r.date}
+                        onChange={(e) => updateAdvRow(r.key, { date: e.target.value })}
+                        className="w-full border border-border rounded-md px-2 py-1.5 text-xs bg-white outline-none focus:border-amber-500"
+                      />
+                    </div>
+                    <div className="col-span-6 sm:col-span-3">
+                      <label className="block text-[10px] font-semibold text-text-muted mb-0.5">Tutar (₺)</label>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={r.amount}
+                        onChange={(e) => updateAdvRow(r.key, { amount: e.target.value })}
+                        placeholder="5000"
+                        className="w-full border border-border rounded-md px-2 py-1.5 text-xs bg-white outline-none focus:border-amber-500 font-bold"
+                      />
+                    </div>
+                    <div className="col-span-12 sm:col-span-3">
+                      <label className="block text-[10px] font-semibold text-text-muted mb-0.5">Ödeme Kanalı</label>
+                      <div className="grid grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => updateAdvRow(r.key, { source: "resmi" })}
+                          className={`py-1.5 rounded-md text-[10px] font-bold border transition cursor-pointer ${
+                            r.source === "resmi" ? "bg-blue-600 text-white border-blue-600" : "bg-white text-blue-900 border-border hover:bg-blue-50"
+                          }`}
+                        >
+                          🏦 Resmi
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateAdvRow(r.key, { source: "gayriresmi" })}
+                          className={`py-1.5 rounded-md text-[10px] font-bold border transition cursor-pointer ${
+                            r.source === "gayriresmi" ? "bg-amber-600 text-white border-amber-600" : "bg-white text-amber-900 border-border hover:bg-amber-50"
+                          }`}
+                        >
+                          💵 Elden
+                        </button>
+                      </div>
+                    </div>
+                    <div className="col-span-10 sm:col-span-2">
+                      <label className="block text-[10px] font-semibold text-text-muted mb-0.5">Açıklama</label>
+                      <input
+                        type="text"
+                        value={r.desc}
+                        onChange={(e) => updateAdvRow(r.key, { desc: e.target.value })}
+                        placeholder="Not"
+                        className="w-full border border-border rounded-md px-2 py-1.5 text-xs bg-white outline-none focus:border-amber-500"
+                      />
+                    </div>
+                    <div className="col-span-2 sm:col-span-1 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setAdvRows((prev) => prev.filter((x) => x.key !== r.key))}
+                        className="p-1.5 rounded-md text-text-muted hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                        title="Satırı kaldır"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+
+                {advRows.length > 0 && (
+                  <div className="flex justify-between text-[11px] font-bold text-amber-900 pt-1 border-t border-amber-200">
+                    <span>
+                      Eklenecek: {formatCurrency(advRows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0))}
+                      {" "}(Resmi {formatCurrency(advRows.filter((r) => r.source === "resmi").reduce((s, r) => s + (parseFloat(r.amount) || 0), 0))}
+                      {" "}• Elden {formatCurrency(advRows.filter((r) => r.source === "gayriresmi").reduce((s, r) => s + (parseFloat(r.amount) || 0), 0))})
+                    </span>
+                    <span>
+                      Yeni Toplam: {formatCurrency(existingAdvSum + advRows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0))}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* İzin Takibi */}

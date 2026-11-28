@@ -340,6 +340,34 @@ export async function deletePaymentFollowup(id: string): Promise<void> {
 }
 
 // ──────────────────── NAKLİYELER ────────────────────
+export function parseTransporterPaidDate(notes?: string | null): string | null {
+  if (!notes) return null;
+  const match = notes.match(/Ödeme:\s*([0-9]{2}\.[0-9]{2}\.[0-9]{4})/i);
+  if (match && match[1]) {
+    const [d, m, y] = match[1].split(".");
+    return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+  }
+  const isoMatch = notes.match(/Ödeme:\s*([0-9]{4}-[0-9]{2}-[0-9]{2})/i);
+  if (isoMatch && isoMatch[1]) return isoMatch[1];
+  return null;
+}
+
+export function formatTransporterPaidNote(
+  existingNotes: string | null | undefined,
+  paidDateStr: string | null | undefined,
+  status: string
+): string {
+  let cleanNotes = (existingNotes || "").replace(/Ödeme:\s*[^\s\n\r]+(\s*ÖDENDİ)?\s*(-)?\s*/gi, "").trim();
+  if (status === "Ödendi") {
+    const targetDate = paidDateStr || new Date().toISOString().split("T")[0];
+    const parts = targetDate.split("-");
+    const ddmmyyyy = parts.length === 3 && parts[0].length === 4 ? `${parts[2]}.${parts[1]}.${parts[0]}` : targetDate;
+    const prefix = `Ödeme: ${ddmmyyyy} ÖDENDİ`;
+    return cleanNotes ? `${prefix} - ${cleanNotes}` : prefix;
+  }
+  return cleanNotes;
+}
+
 export async function getTransporters(): Promise<Transporter[]> {
   try {
     const { data, error } = await supabase
@@ -351,8 +379,12 @@ export async function getTransporters(): Promise<Transporter[]> {
       console.error("getTransporters error:", error);
       return memFallback.transporters as Transporter[];
     }
-    memFallback.transporters = data || [];
-    return (data || []) as Transporter[];
+    const formatted = (data || []).map((t: any) => ({
+      ...t,
+      paid_date: t.paid_date || parseTransporterPaidDate(t.notes),
+    }));
+    memFallback.transporters = formatted;
+    return formatted as Transporter[];
   } catch (err) {
     console.error("getTransporters catch:", err);
     return memFallback.transporters as Transporter[];
@@ -360,9 +392,12 @@ export async function getTransporters(): Promise<Transporter[]> {
 }
 
 export async function saveTransporter(
-  data: Omit<Transporter, "id" | "created_at"> & { id?: string }
+  data: Omit<Transporter, "id" | "created_at"> & { id?: string; paid_date?: string | null }
 ): Promise<Transporter> {
   const now = new Date().toISOString();
+  const formattedNotes = formatTransporterPaidNote(data.notes, data.paid_date, data.status);
+  const paidDateValue = data.status === "Ödendi" ? (data.paid_date || parseTransporterPaidDate(formattedNotes) || now.split("T")[0]) : null;
+
   if (data.id) {
     const { data: updated, error } = await supabase
       .from("transporters")
@@ -372,7 +407,7 @@ export async function saveTransporter(
         amount: data.amount,
         iban: data.iban,
         status: data.status,
-        notes: data.notes,
+        notes: formattedNotes,
         due_date: data.due_date,
         invoice_no: data.invoice_no || null,
         document_url: data.document_url || null,
@@ -384,7 +419,10 @@ export async function saveTransporter(
       .single();
 
     if (!error && updated) {
-      return updated as Transporter;
+      return {
+        ...updated,
+        paid_date: paidDateValue,
+      } as Transporter;
     }
   }
 
@@ -396,7 +434,7 @@ export async function saveTransporter(
       amount: data.amount,
       iban: data.iban,
       status: data.status,
-      notes: data.notes,
+      notes: formattedNotes,
       due_date: data.due_date,
       invoice_no: data.invoice_no || null,
       document_url: data.document_url || null,
@@ -411,7 +449,10 @@ export async function saveTransporter(
   if (error || !inserted) {
     throw new Error(error?.message || "Nakliye kaydı kaydedilemedi");
   }
-  return inserted as Transporter;
+  return {
+    ...inserted,
+    paid_date: paidDateValue,
+  } as Transporter;
 }
 
 export async function saveTransportersBatch(
@@ -456,6 +497,18 @@ export async function deleteAllTransporters(): Promise<void> {
 }
 
 // ──────────────────── PERSONEL YÖNETİMİ ────────────────────
+export function parseInsuranceStatus(notes: string | null | undefined, officialSalary?: number): "sigortali" | "sigortasiz" {
+  if (notes && notes.includes("[SIGORTASIZ]")) return "sigortasiz";
+  if (notes && notes.includes("[SIGORTALI]")) return "sigortali";
+  return (Number(officialSalary) > 0) ? "sigortali" : "sigortasiz";
+}
+
+export function formatInsuranceNotes(notes: string | null | undefined, insuranceStatus: "sigortali" | "sigortasiz"): string {
+  const clean = (notes || "").replace(/\[(SIGORTALI|SIGORTASIZ)\]\s*/gi, "").trim();
+  const tag = insuranceStatus === "sigortasiz" ? "[SIGORTASIZ]" : "[SIGORTALI]";
+  return clean ? `${tag} ${clean}` : tag;
+}
+
 export async function getEmployees(): Promise<Employee[]> {
   try {
     const { data, error } = await supabase
@@ -467,8 +520,16 @@ export async function getEmployees(): Promise<Employee[]> {
       console.error("getEmployees error:", error);
       return memFallback.employees as Employee[];
     }
-    memFallback.employees = data || [];
-    return (data || []) as Employee[];
+    const formatted = (data || []).map((emp: any) => {
+      const status = parseInsuranceStatus(emp.notes, emp.official_salary);
+      return {
+        ...emp,
+        insurance_status: status,
+        is_insured: status === "sigortali",
+      };
+    });
+    memFallback.employees = formatted;
+    return formatted as Employee[];
   } catch (err) {
     console.error("getEmployees catch:", err);
     return memFallback.employees as Employee[];
@@ -479,6 +540,9 @@ export async function saveEmployee(
   data: Omit<Employee, "id" | "created_at"> & { id?: string }
 ): Promise<Employee> {
   const now = new Date().toISOString();
+  const insuranceStatus = data.insurance_status || (data.is_insured === false ? "sigortasiz" : (data.is_insured ? "sigortali" : parseInsuranceStatus(data.notes, data.official_salary)));
+  const formattedNotes = formatInsuranceNotes(data.notes, insuranceStatus);
+
   if (data.id) {
     const { data: updated, error } = await supabase
       .from("employees")
@@ -494,7 +558,7 @@ export async function saveEmployee(
         total_advances: data.total_advances,
         used_leave_days: data.used_leave_days,
         remaining_leave_days: data.remaining_leave_days,
-        notes: data.notes,
+        notes: formattedNotes,
         updated_at: now,
       })
       .eq("id", data.id)
@@ -502,7 +566,11 @@ export async function saveEmployee(
       .single();
 
     if (!error && updated) {
-      return updated as Employee;
+      return {
+        ...updated,
+        insurance_status: insuranceStatus,
+        is_insured: insuranceStatus === "sigortali",
+      } as Employee;
     }
   }
 
@@ -520,7 +588,7 @@ export async function saveEmployee(
       total_advances: data.total_advances,
       used_leave_days: data.used_leave_days,
       remaining_leave_days: data.remaining_leave_days,
-      notes: data.notes,
+      notes: formattedNotes,
       created_by_name: data.created_by_name || "Admin",
       created_at: now,
       updated_at: now,
@@ -531,7 +599,11 @@ export async function saveEmployee(
   if (error || !inserted) {
     throw new Error(error?.message || "Personel kaydı kaydedilemedi");
   }
-  return inserted as Employee;
+  return {
+    ...inserted,
+    insurance_status: insuranceStatus,
+    is_insured: insuranceStatus === "sigortali",
+  } as Employee;
 }
 
 export async function deleteEmployee(id: string): Promise<void> {
@@ -551,7 +623,24 @@ export async function getEmployeeTransactions(employeeId: string): Promise<Emplo
       console.error("getEmployeeTransactions error:", error);
       return [];
     }
-    return (data || []) as EmployeeTransaction[];
+    const formatted = (data || []).map((tx: any) => {
+      let payment_source: "resmi" | "gayriresmi" | undefined = undefined;
+      if (tx.type === "avans") {
+        const desc = tx.description || "";
+        if (desc.includes("[RESMİ]") || desc.includes("[RESMI]")) {
+          payment_source = "resmi";
+        } else if (desc.includes("[GAYRİRESMİ]") || desc.includes("[GAYRIRESMI]") || desc.includes("[ELDEN]")) {
+          payment_source = "gayriresmi";
+        } else {
+          payment_source = "resmi";
+        }
+      }
+      return {
+        ...tx,
+        payment_source,
+      };
+    });
+    return formatted as EmployeeTransaction[];
   } catch (err) {
     console.error("getEmployeeTransactions catch:", err);
     return [];
@@ -565,8 +654,16 @@ export async function saveEmployeeTransaction(data: {
   amount?: number;
   days?: number;
   description?: string;
+  payment_source?: "resmi" | "gayriresmi";
   created_by_name?: string;
 }): Promise<EmployeeTransaction> {
+  let finalDescription = data.description || "";
+  if (data.type === "avans" && data.payment_source) {
+    const cleanDesc = (data.description || "").replace(/^\[(RESMİ|RESMI|GAYRİRESMİ|GAYRIRESMI|ELDEN)\]\s*/i, "").trim();
+    const tag = data.payment_source === "gayriresmi" ? "[GAYRİRESMİ]" : "[RESMİ]";
+    finalDescription = cleanDesc ? `${tag} ${cleanDesc}` : tag;
+  }
+
   const { data: inserted, error } = await supabase
     .from("employee_transactions")
     .insert({
@@ -575,7 +672,7 @@ export async function saveEmployeeTransaction(data: {
       transaction_date: data.transaction_date,
       amount: data.amount ?? 0,
       days: data.days ?? 0,
-      description: data.description || null,
+      description: finalDescription || null,
       created_by_name: data.created_by_name || "Yetkili",
     })
     .select()
@@ -608,6 +705,71 @@ export async function saveEmployeeTransaction(data: {
   }
 
   return inserted as EmployeeTransaction;
+}
+
+export async function updateEmployeeTransaction(data: {
+  id: string;
+  employee_id: string;
+  transaction_date: string;
+  amount?: number;
+  days?: number;
+  description?: string;
+  payment_source?: "resmi" | "gayriresmi";
+}): Promise<EmployeeTransaction> {
+  const { data: current } = await supabase
+    .from("employee_transactions")
+    .select("type")
+    .eq("id", data.id)
+    .single();
+  const type = (current as any)?.type as "avans" | "izin" | "maas_odeme" | undefined;
+
+  let finalDescription = data.description || "";
+  if (type === "avans" && data.payment_source) {
+    const cleanDesc = finalDescription.replace(/^\[(RESMİ|RESMI|GAYRİRESMİ|GAYRIRESMI|ELDEN)\]\s*/i, "").trim();
+    const tag = data.payment_source === "gayriresmi" ? "[GAYRİRESMİ]" : "[RESMİ]";
+    finalDescription = cleanDesc ? `${tag} ${cleanDesc}` : tag;
+  }
+
+  const patch: Record<string, any> = {
+    transaction_date: data.transaction_date,
+    description: finalDescription || null,
+  };
+  if (data.amount !== undefined) patch.amount = data.amount;
+  if (data.days !== undefined) patch.days = data.days;
+
+  const { data: updated, error } = await supabase
+    .from("employee_transactions")
+    .update(patch)
+    .eq("id", data.id)
+    .select()
+    .single();
+  if (error || !updated) throw new Error(error?.message || "Hareket güncellenemedi.");
+
+  if (type === "avans") {
+    const { data: allAdvances } = await supabase
+      .from("employee_transactions")
+      .select("amount")
+      .eq("employee_id", data.employee_id)
+      .eq("type", "avans");
+    const totalAdv = (allAdvances || []).reduce((s, a) => s + (Number(a.amount) || 0), 0);
+    await supabase.from("employees").update({ total_advances: totalAdv }).eq("id", data.employee_id);
+  } else if (type === "izin") {
+    const { data: allLeaves } = await supabase
+      .from("employee_transactions")
+      .select("days")
+      .eq("employee_id", data.employee_id)
+      .eq("type", "izin");
+    const usedDays = (allLeaves || []).reduce((s, l) => s + (Number(l.days) || 0), 0);
+    await supabase.from("employees").update({
+      used_leave_days: usedDays,
+      remaining_leave_days: Math.max(0, 14 - usedDays),
+    }).eq("id", data.employee_id);
+  }
+
+  return {
+    ...(updated as any),
+    payment_source: type === "avans" ? data.payment_source : undefined,
+  } as EmployeeTransaction;
 }
 
 export async function deleteEmployeeTransaction(id: string, employeeId: string): Promise<void> {

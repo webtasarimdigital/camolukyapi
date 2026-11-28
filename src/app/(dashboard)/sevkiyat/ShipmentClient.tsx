@@ -35,6 +35,7 @@ import {
   Phone,
   MessageSquare,
 } from "lucide-react";
+import { DestinationLink, DestinationPreview, mapsHref } from "@/components/ui/DestinationLink";
 
 interface Props {
   initialShipments: Shipment[];
@@ -695,7 +696,7 @@ export function ShipmentClient({
                     <th className="py-3 px-4">Tarih</th>
                     <th className="py-3 px-4">Fiş No</th>
                     <th className="py-3 px-4">Müşteri Adı</th>
-                    <th className="py-3 px-4">Satıcı</th>
+                    <th className="py-3 px-4">Satıcı / İşlemi Yapan</th>
                     <th className="py-3 px-4">Sevk Yeri / Adres</th>
                     <th className="py-3 px-4">Araç & Şoför</th>
                     <th className="py-3 px-4 text-center">Tip</th>
@@ -738,23 +739,19 @@ export function ShipmentClient({
                               </div>
                             )}
                           </td>
-                          <td className="py-3 px-4 text-text-muted">
-                            {item.seller || "-"}
+                          <td className="py-3 px-4">
+                            <div className="flex flex-col">
+                              <span className="font-semibold text-text">{item.seller || "-"}</span>
+                              <span className="text-[10px] text-text-muted flex items-center gap-1 mt-0.5">
+                                <User size={10} className="text-brand-navy shrink-0" />
+                                Kayıt: {item.created_by_name || "Admin"}
+                              </span>
+                            </div>
                           </td>
                           <td className="py-3 px-4 min-w-[210px] max-w-[280px]">
                             <div className="space-y-1">
                               {item.destination ? (
-                                <a
-                                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(item.destination)}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="group flex items-center gap-1.5 text-text hover:text-brand-navy hover:underline transition"
-                                  title={`${item.destination} (Google Haritalar'da Aç)`}
-                                >
-                                  <MapPin size={13} className="text-brand-navy shrink-0 group-hover:scale-125 transition-transform" />
-                                  <span className="truncate group-hover:text-brand-navy font-medium text-xs">{item.destination}</span>
-                                  <ExternalLink size={10} className="shrink-0 opacity-0 group-hover:opacity-100 transition-opacity text-brand-navy" />
-                                </a>
+                                <DestinationLink destination={item.destination} />
                               ) : (
                                 <span className="text-text-muted text-xs italic">-</span>
                               )}
@@ -943,17 +940,7 @@ export function ShipmentClient({
                           return (
                             <div className="flex items-center gap-2 flex-wrap mt-1">
                               {item.destination ? (
-                                <a
-                                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(item.destination)}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-xs text-text-muted hover:text-brand-navy hover:underline flex items-center gap-1 group truncate max-w-[220px]"
-                                  title={`${item.destination} (Google Haritalar'da Aç)`}
-                                >
-                                  <MapPin size={12} className="text-brand-navy shrink-0 group-hover:scale-125 transition-transform" />
-                                  <span className="truncate group-hover:text-brand-navy font-medium">{item.destination}</span>
-                                  <ExternalLink size={10} className="shrink-0 opacity-60 group-hover:opacity-100 text-brand-navy" />
-                                </a>
+                                <DestinationLink destination={item.destination} variant="card" />
                               ) : null}
 
                               {/* Adresin Yanında Telefon Rozeti */}
@@ -1040,6 +1027,11 @@ export function ShipmentClient({
                             <Camera size={12} /> {photoCount} Foto
                           </button>
                         )}
+                      </div>
+
+                      <div className="flex items-center justify-between text-[11px] text-text-muted pt-1 border-t border-border/40">
+                        <span>Satıcı: <strong className="text-text">{item.seller || "-"}</strong></span>
+                        <span>İşlemi Yapan: <strong className="text-brand-navy font-semibold">{item.created_by_name || "Admin"}</strong></span>
                       </div>
 
                       <div className="flex items-center justify-between pt-1">
@@ -1313,7 +1305,7 @@ export function ShipmentClient({
                   <label className="block font-semibold text-text">Sevk Yeri / Adres *</label>
                   {modalDestination.trim() && (
                     <a
-                      href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(modalDestination.trim())}`}
+                      href={mapsHref(modalDestination.trim())}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-[11px] font-bold text-brand-navy hover:underline inline-flex items-center gap-1 bg-brand-navy/10 px-2.5 py-1 rounded-lg border border-brand-navy/20 transition hover:bg-brand-navy/20"
@@ -1332,13 +1324,14 @@ export function ShipmentClient({
                   readOnly={isDriverOrDepo || isDealer}
                   value={modalDestination}
                   onChange={(e) => setModalDestination(e.target.value)}
-                  placeholder="Şantiye adresi, ilçe veya depo (örn: Çekmeköy Alibey Mahallesi)..."
+                  placeholder="Adres yazın veya konum yapıştırın (örn: 41.04224, 29.00831 ya da Google Maps linki)"
                   className={`w-full border border-border rounded-lg px-3 py-2 outline-none ${
                     isDriverOrDepo || isDealer
                       ? "bg-slate-100 text-text/80 cursor-default"
                       : "bg-surface focus:bg-white focus:border-brand-navy"
                   }`}
                 />
+                <DestinationPreview destination={modalDestination} />
               </div>
 
               {/* Teslimat İrtibat & Telefon Bilgileri */}

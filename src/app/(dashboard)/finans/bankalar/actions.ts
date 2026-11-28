@@ -180,15 +180,27 @@ export async function saveBankLoan(formData: {
   loan_code?: string;
   principal_amount: number;
   interest_rate?: number;
-  monthly_installment: number;
+  monthly_installment?: number;
   total_installments: number;
   start_date: string; // '2026-10-15'
   due_day: number;
   notes?: string;
+  custom_fields?: any;
+  custom_installments?: any[];
 }): Promise<{ success: boolean; data?: any; error?: string }> {
   try {
     const companyId = await getCompanyId();
     const service: any = await createServiceClient();
+
+    const principal = Number(formData.principal_amount) || 0;
+    const totalInst = Number(formData.total_installments) || 12;
+    const customFields = formData.custom_fields || {};
+    const bsmvRate = Number(customFields.bsmv_rate ?? 5);
+    const kkdfRate = Number(customFields.kkdf_rate ?? 0);
+    const commissionRate = Number(customFields.commission_rate ?? 0);
+    const commissionAmount = Number(customFields.commission_amount ?? 0);
+    const loanStructure = customFields.loan_structure || "standard";
+    const periods = Array.isArray(customFields.periods) ? customFields.periods : [];
 
     if (formData.id) {
       const { data, error } = await service
@@ -198,13 +210,22 @@ export async function saveBankLoan(formData: {
           branch: formData.branch || null,
           loan_name: formData.loan_name,
           loan_code: formData.loan_code || null,
-          principal_amount: Number(formData.principal_amount),
+          principal_amount: principal,
           interest_rate: Number(formData.interest_rate) || 0,
-          monthly_installment: Number(formData.monthly_installment),
-          total_installments: Number(formData.total_installments),
+          monthly_installment: Number(formData.monthly_installment) || 0,
+          total_installments: totalInst,
           start_date: formData.start_date,
           due_day: Number(formData.due_day),
           notes: formData.notes || null,
+          custom_fields: {
+            ...customFields,
+            bsmv_rate: bsmvRate,
+            kkdf_rate: kkdfRate,
+            commission_rate: commissionRate,
+            commission_amount: commissionAmount,
+            loan_structure: loanStructure,
+            periods: periods,
+          },
           updated_at: new Date().toISOString(),
         })
         .eq("id", formData.id)
@@ -225,14 +246,23 @@ export async function saveBankLoan(formData: {
         branch: formData.branch || null,
         loan_name: formData.loan_name,
         loan_code: formData.loan_code || null,
-        principal_amount: Number(formData.principal_amount),
+        principal_amount: principal,
         interest_rate: Number(formData.interest_rate) || 0,
-        monthly_installment: Number(formData.monthly_installment),
-        total_installments: Number(formData.total_installments),
+        monthly_installment: Number(formData.monthly_installment) || 0,
+        total_installments: totalInst,
         paid_installments: 0,
         start_date: formData.start_date,
         due_day: Number(formData.due_day),
         notes: formData.notes || null,
+        custom_fields: {
+          ...customFields,
+          bsmv_rate: bsmvRate,
+          kkdf_rate: kkdfRate,
+          commission_rate: commissionRate,
+          commission_amount: commissionAmount,
+          loan_structure: loanStructure,
+          periods: periods,
+        },
       })
       .select()
       .single();
@@ -241,28 +271,81 @@ export async function saveBankLoan(formData: {
       return { success: false, error: error?.message || "Kredi kaydedilemedi" };
     }
 
-    // Taksit planını otomatik oluştur
-    const totalInst = Number(formData.total_installments);
-    const monthlyAmt = Number(formData.monthly_installment);
     const startDateObj = new Date(formData.start_date);
     const day = Number(formData.due_day) || startDateObj.getDate();
-
     const installmentsToInsert = [];
-    for (let i = 1; i <= totalInst; i++) {
-      const d = new Date(startDateObj.getFullYear(), startDateObj.getMonth() + (i - 1), day);
-      const isoDate = d.toISOString().split("T")[0];
 
-      installmentsToInsert.push({
-        company_id: companyId,
-        loan_id: (loan as any).id,
-        installment_no: i,
-        due_date: isoDate,
-        amount: monthlyAmt,
-        principal_portion: Math.round(Number(formData.principal_amount) / totalInst),
-        interest_portion: Math.max(0, monthlyAmt - Math.round(Number(formData.principal_amount) / totalInst)),
-        status: "Ödenmedi",
-        custom_fields: {},
-      });
+    if (Array.isArray(formData.custom_installments) && formData.custom_installments.length > 0) {
+      for (const inst of formData.custom_installments) {
+        installmentsToInsert.push({
+          company_id: companyId,
+          loan_id: (loan as any).id,
+          installment_no: Number(inst.installment_no),
+          due_date: inst.due_date,
+          amount: Number(inst.amount),
+          principal_portion: Number(inst.principal_portion) || 0,
+          interest_portion: Number(inst.interest_portion) || 0,
+          status: "Ödenmedi",
+          custom_fields: inst.custom_fields || {},
+        });
+      }
+    } else {
+      let remPrincipal = principal;
+      const principalPerMonth = Math.round(principal / totalInst);
+
+      for (let i = 1; i <= totalInst; i++) {
+        const d = new Date(startDateObj.getFullYear(), startDateObj.getMonth() + (i - 1), day);
+        const isoDate = d.toISOString().split("T")[0];
+
+        // Dönemsel oran kontrolü
+        const matchedPeriod = periods.find(
+          (p: any) => i >= Number(p.start_month) && i <= Number(p.end_month)
+        );
+        const curRate = matchedPeriod ? Number(matchedPeriod.interest_rate) : (Number(formData.interest_rate) || 0);
+        const monthlyRate = curRate > 15 ? (curRate / 12 / 100) : (curRate / 100);
+
+        const interestPart = Math.round(remPrincipal * monthlyRate);
+        const bsmvPart = Math.round(interestPart * (bsmvRate / 100));
+        const kkdfPart = Math.round(interestPart * (kkdfRate / 100));
+
+        let commPart = 0;
+        if (matchedPeriod?.commission_amount && (i % 3 === 0 || i === Number(matchedPeriod.end_month))) {
+          commPart = Number(matchedPeriod.commission_amount);
+        } else if (matchedPeriod?.commission_rate && (i % 3 === 0 || i === Number(matchedPeriod.end_month))) {
+          commPart = Math.round(remPrincipal * (Number(matchedPeriod.commission_rate) / 100));
+        } else if (commissionAmount > 0 && (i % 3 === 0 || i === totalInst)) {
+          commPart = Math.round(commissionAmount / Math.max(1, Math.floor(totalInst / 3)));
+        } else if (commissionRate > 0 && i % 3 === 0) {
+          commPart = Math.round(remPrincipal * (commissionRate / 100));
+        }
+
+        const isLast = i === totalInst;
+        const principalPart = isLast ? remPrincipal : principalPerMonth;
+        const totalInstAmount = formData.monthly_installment && periods.length === 0 && commissionRate === 0 && commissionAmount === 0
+          ? Number(formData.monthly_installment)
+          : (principalPart + interestPart + bsmvPart + kkdfPart + commPart);
+
+        installmentsToInsert.push({
+          company_id: companyId,
+          loan_id: (loan as any).id,
+          installment_no: i,
+          due_date: isoDate,
+          amount: totalInstAmount,
+          principal_portion: principalPart,
+          interest_portion: interestPart,
+          status: "Ödenmedi",
+          custom_fields: {
+            remaining_principal: remPrincipal,
+            interest_rate: curRate,
+            bsmv_amount: bsmvPart,
+            kkdf_amount: kkdfPart,
+            commission_amount: commPart,
+            total_tax: bsmvPart + kkdfPart,
+          },
+        });
+
+        remPrincipal = Math.max(0, remPrincipal - principalPart);
+      }
     }
 
     if (installmentsToInsert.length > 0) {

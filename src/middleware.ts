@@ -77,8 +77,12 @@ export async function middleware(request: NextRequest) {
   if (user && !pathname.startsWith("/api") && !pathname.startsWith("/auth")) {
     const role = request.cookies.get("app_active_role")?.value;
     if (role === "depo") {
-      // Depo Sorumlusu: Depo Takip ve Sevkiyat modüllerine erişebilir
-      const isAllowedDepo = pathname.startsWith("/depo-takip") || pathname.startsWith("/sevkiyat");
+      // Depo Sorumlusu: Depo Takip, Sevkiyat ve Kırıklar modüllerine erişebilir
+      const isAllowedDepo =
+        pathname.startsWith("/depo-takip") ||
+        pathname.startsWith("/sevkiyat") ||
+        pathname.startsWith("/kiriklar") ||
+        pathname.startsWith("/takvim");
       if (!isAllowedDepo && pathname !== "/login") {
         const url = request.nextUrl.clone();
         url.pathname = "/depo-takip";
@@ -86,7 +90,10 @@ export async function middleware(request: NextRequest) {
       }
     } else if (role === "sofor") {
       // Şoför: Sevkiyat ve Otobil GPS modüllerine erişebilir (Depo Takip kapalı)
-      const isAllowedSofor = pathname.startsWith("/sevkiyat") || pathname.startsWith("/otobil-gps");
+      const isAllowedSofor =
+        pathname.startsWith("/sevkiyat") ||
+        pathname.startsWith("/otobil-gps") ||
+        pathname.startsWith("/takvim");
       if (!isAllowedSofor && pathname !== "/login") {
         const url = request.nextUrl.clone();
         url.pathname = "/sevkiyat";
@@ -106,13 +113,16 @@ export async function middleware(request: NextRequest) {
         "/teklifler",
         "/satis",
         "/satislar",
+        "/odemeler",
         "/bayi-siparisleri",
         "/sevkiyat",
         "/depo-takip",
+        "/kiriklar",
         "/musteriler",
         "/urunler",
         "/stok",
         "/arama",
+        "/takvim",
       ];
       const isAllowed = allowedSatis.some((r) => pathname.startsWith(r));
       if (!isAllowed && pathname !== "/login") {

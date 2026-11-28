@@ -703,7 +703,7 @@ export function PaymentFollowupClient({ initialItems, userName }: Props) {
                 <th className="py-3 px-4">Görüşme Tarihi</th>
                 <th className="py-3 px-4">Müşteri / Tedarikçi</th>
                 <th className="py-3 px-4">Açıklama</th>
-                <th className="py-3 px-4">Personel</th>
+                <th className="py-3 px-4">Personel / İşlemi Yapan</th>
                 <th className="py-3 px-4">Ödeme Şekli</th>
                 <th className="py-3 px-4">Vade (Ödeyeceği Tarih)</th>
                 <th className="py-3 px-4 text-right">Toplam / Ödenen</th>
@@ -771,7 +771,15 @@ export function PaymentFollowupClient({ initialItems, userName }: Props) {
                         {item.description || "-"}
                       </td>
 
-                      <td className="py-3 px-4 text-text-muted">{item.personnel || "-"}</td>
+                      <td className="py-3 px-4">
+                        <div className="flex flex-col">
+                          <span className="font-semibold text-text">{item.personnel || "Belirtilmedi"}</span>
+                          <span className="text-[10px] text-text-muted flex items-center gap-1 mt-0.5">
+                            <User size={10} className="text-brand-navy shrink-0" />
+                            Kayıt: {item.created_by_name || "Admin"}
+                          </span>
+                        </div>
+                      </td>
 
                       <td className="py-3 px-4">
                         <span className="px-2 py-0.5 rounded bg-surface border border-border text-[11px]">
@@ -967,6 +975,11 @@ export function PaymentFollowupClient({ initialItems, userName }: Props) {
                       )}
                     </div>
                     <span>Toplam: <strong className="text-text">{formatCurrency(item.total_amount)}</strong></span>
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11px] text-text-muted px-0.5">
+                    <span>Personel: <strong className="text-text">{item.personnel || "-"}</strong></span>
+                    <span>İşlemi Yapan: <strong className="text-brand-navy font-semibold">{item.created_by_name || "Admin"}</strong></span>
                   </div>
 
                   <div className="flex items-center justify-between pt-1">

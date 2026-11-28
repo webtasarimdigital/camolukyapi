@@ -51,6 +51,7 @@ export interface Transporter {
   document_url?: string | null;
   documents?: any[];
   due_date: string; // transport_date + 12 days
+  paid_date?: string | null;
   created_by_name: string;
   created_at: string;
 }
@@ -69,6 +70,8 @@ export interface Employee {
   used_leave_days: number;
   remaining_leave_days: number;
   notes: string;
+  insurance_status?: "sigortali" | "sigortasiz";
+  is_insured?: boolean;
   created_by_name: string;
   created_at: string;
 }
@@ -82,6 +85,7 @@ export interface EmployeeTransaction {
   amount: number;
   days: number;
   description: string | null;
+  payment_source?: "resmi" | "gayriresmi";
   created_by_name?: string | null;
   created_at?: string;
 }

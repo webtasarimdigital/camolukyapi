@@ -21,6 +21,13 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   Sparkles,
+  Zap,
+  Flame,
+  Droplet,
+  Globe,
+  Clock,
+  AlertTriangle,
+  Calendar,
 } from "lucide-react";
 import { InteractiveTable } from "@/components/ui/InteractiveTable";
 import {
@@ -40,7 +47,7 @@ interface GunlukGiderlerClientProps {
   customColumns: CustomColumn[];
 }
 
-type TabType = "gunluk" | "genel" | "gelir" | "hepsi";
+type TabType = "gunluk" | "genel" | "faturalar" | "gelir" | "hepsi";
 
 export const DAILY_EXPENSE_CATEGORIES = [
   "Ofis & Mutfak",
@@ -67,6 +74,14 @@ export const GENERAL_EXPENSE_CATEGORIES = [
   "Diğer Sabit Gider",
 ];
 
+export const BILL_EXPENSE_CATEGORIES = [
+  "Elektrik Faturası",
+  "Su Faturası",
+  "Doğalgaz Faturası",
+  "İnternet & Telekomünikasyon",
+  "Diğer Abonelik / Fatura",
+];
+
 export const INCOME_CATEGORIES = [
   "Nakit Kasa Girişi",
   "Elden Tahsilat",
@@ -86,7 +101,7 @@ export function GunlukGiderlerClient({
   const currentYM = new Date().toISOString().slice(0, 7);
   const [selectedMonth, setSelectedMonth] = useState<string>(currentYM);
 
-  // Aktif Ana Sekme: Günlük Giderler | Genel Giderler | Günlük Gelirler | Kasa & Hepsi
+  // Aktif Ana Sekme: Günlük Giderler | Genel Giderler | Faturalar | Günlük Gelirler | Kasa & Hepsi
   const [activeTab, setActiveTab] = useState<TabType>("gunluk");
 
   // Filtreler
@@ -110,6 +125,12 @@ export function GunlukGiderlerClient({
     payment_method: "Nakit",
     source_type: "manual",
     notes: "",
+    custom_fields: {
+      bill_type: "elektrik",
+      is_official: true,
+      due_date: new Date().toISOString().split("T")[0],
+      subscriber_no: "",
+    },
   });
 
   // 1. Ay bazında filtreleme
@@ -121,21 +142,42 @@ export function GunlukGiderlerClient({
   }, [expenses, selectedMonth]);
 
   // Ay içindeki gruplar
-  const dailyItems = useMemo(
+  const billItems = useMemo(
     () =>
       monthFiltered.filter(
         (e) =>
-          !e.source_type ||
-          e.source_type === "manual" ||
-          e.source_type === "vehicle_fuel" ||
-          e.source_type === "employee_advance"
+          e.source_type === "bill" ||
+          Boolean(e.custom_fields?.bill_type) ||
+          e.category === "Elektrik, Su, Doğalgaz" ||
+          BILL_EXPENSE_CATEGORIES.includes(e.category) ||
+          e.category?.toLowerCase().includes("fatura") ||
+          e.category?.toLowerCase().includes("elektrik") ||
+          e.category?.toLowerCase().includes("su") ||
+          e.category?.toLowerCase().includes("doğalgaz") ||
+          e.category?.toLowerCase().includes("dogalgaz")
       ),
     [monthFiltered]
   );
 
+  const dailyItems = useMemo(
+    () =>
+      monthFiltered.filter(
+        (e) =>
+          (!e.source_type ||
+            e.source_type === "manual" ||
+            e.source_type === "vehicle_fuel" ||
+            e.source_type === "employee_advance") &&
+          !billItems.some((b) => b.id === e.id)
+      ),
+    [monthFiltered, billItems]
+  );
+
   const generalItems = useMemo(
-    () => monthFiltered.filter((e) => e.source_type === "general"),
-    [monthFiltered]
+    () =>
+      monthFiltered.filter(
+        (e) => e.source_type === "general" && !billItems.some((b) => b.id === e.id)
+      ),
+    [monthFiltered, billItems]
   );
 
   const incomeItems = useMemo(
@@ -152,7 +194,11 @@ export function GunlukGiderlerClient({
     () => generalItems.reduce((sum, e) => sum + Number(e.amount || 0), 0),
     [generalItems]
   );
-  const totalAllExpense = totalDailyExpense + totalGeneralExpense;
+  const totalBillExpense = useMemo(
+    () => billItems.reduce((sum, e) => sum + Number(e.amount || 0), 0),
+    [billItems]
+  );
+  const totalAllExpense = totalDailyExpense + totalGeneralExpense + totalBillExpense;
   const totalIncome = useMemo(
     () => incomeItems.reduce((sum, e) => sum + Number(e.amount || 0), 0),
     [incomeItems]
@@ -198,6 +244,57 @@ export function GunlukGiderlerClient({
     [generalItems]
   );
 
+  // Fatura alt detayları (Resmi / Şahsi ve Vade Hatırlatıcı)
+  const paidBillExpense = useMemo(
+    () => billItems.filter((e) => e.status === "Ödendi").reduce((sum, e) => sum + Number(e.amount || 0), 0),
+    [billItems]
+  );
+  const unpaidBillExpense = useMemo(
+    () => billItems.filter((e) => e.status !== "Ödendi").reduce((sum, e) => sum + Number(e.amount || 0), 0),
+    [billItems]
+  );
+  const officialBillExpense = useMemo(
+    () =>
+      billItems
+        .filter((e) => e.custom_fields?.is_official !== false)
+        .reduce((sum, e) => sum + Number(e.amount || 0), 0),
+    [billItems]
+  );
+  const personalBillExpense = useMemo(
+    () =>
+      billItems
+        .filter((e) => e.custom_fields?.is_official === false)
+        .reduce((sum, e) => sum + Number(e.amount || 0), 0),
+    [billItems]
+  );
+
+  const todayStr = new Date().toISOString().split("T")[0];
+  const next7DaysStr = new Date(Date.now() + 7 * 86400000).toISOString().split("T")[0];
+
+  const overdueBills = useMemo(() => {
+    return billItems.filter((b) => {
+      if (b.status === "Ödendi") return false;
+      const dueDate = b.custom_fields?.due_date || b.expense_date;
+      return dueDate && dueDate < todayStr;
+    });
+  }, [billItems, todayStr]);
+
+  const todayBills = useMemo(() => {
+    return billItems.filter((b) => {
+      if (b.status === "Ödendi") return false;
+      const dueDate = b.custom_fields?.due_date || b.expense_date;
+      return dueDate && dueDate === todayStr;
+    });
+  }, [billItems, todayStr]);
+
+  const upcomingBills = useMemo(() => {
+    return billItems.filter((b) => {
+      if (b.status === "Ödendi") return false;
+      const dueDate = b.custom_fields?.due_date || b.expense_date;
+      return dueDate && dueDate > todayStr && dueDate <= next7DaysStr;
+    });
+  }, [billItems, todayStr, next7DaysStr]);
+
   // Gelir alt detayları
   const cashIncome = useMemo(
     () =>
@@ -221,13 +318,15 @@ export function GunlukGiderlerClient({
         return dailyItems;
       case "genel":
         return generalItems;
+      case "faturalar":
+        return billItems;
       case "gelir":
         return incomeItems;
       case "hepsi":
       default:
         return monthFiltered;
     }
-  }, [activeTab, dailyItems, generalItems, incomeItems, monthFiltered]);
+  }, [activeTab, dailyItems, generalItems, billItems, incomeItems, monthFiltered]);
 
   // 3. Filtreler ve Arama Uygulanmış Nihai Liste
   const filteredList = useMemo(() => {
@@ -263,18 +362,21 @@ export function GunlukGiderlerClient({
   }, [currentTabBaseItems, filterStatus, activeTab, filterSource, filterCategory, searchTerm]);
 
   // Yeni Kayıt Açma
-  function handleOpenNewModal(targetType?: "manual" | "general" | "income") {
-    let typeToUse: "manual" | "general" | "income" = "manual";
+  function handleOpenNewModal(targetType?: "manual" | "general" | "income" | "bill") {
+    let typeToUse: "manual" | "general" | "income" | "bill" = "manual";
     if (targetType) {
       typeToUse = targetType;
     } else if (activeTab === "genel") {
       typeToUse = "general";
+    } else if (activeTab === "faturalar") {
+      typeToUse = "bill";
     } else if (activeTab === "gelir") {
       typeToUse = "income";
     }
 
     let defaultCat = "Ofis & Mutfak";
     if (typeToUse === "general") defaultCat = "Mali Müşavir & Muhasebe";
+    if (typeToUse === "bill") defaultCat = "Elektrik Faturası";
     if (typeToUse === "income") defaultCat = "Nakit Kasa Girişi";
 
     setIsEditing(false);
@@ -284,21 +386,29 @@ export function GunlukGiderlerClient({
       category: defaultCat,
       description: "",
       amount: 0,
-      status: "Ödendi",
+      status: typeToUse === "bill" ? "Ödenmedi" : "Ödendi",
       payment_method: "Nakit",
       source_type: typeToUse,
       notes: "",
+      custom_fields: {
+        bill_type: "elektrik",
+        is_official: true,
+        due_date: new Date().toISOString().split("T")[0],
+        subscriber_no: "",
+      },
     });
     setIsModalOpen(true);
   }
 
   // Düzenleme Açma
   function handleEdit(item: any) {
-    if (!item.is_manual && item.source_type !== "general" && item.source_type !== "income" && item.source_type !== "manual") {
+    if (!item.is_manual && item.source_type !== "general" && item.source_type !== "income" && item.source_type !== "manual" && item.source_type !== "bill") {
       alert("Otomatik aktarılan araç ve personel kayıtları ilgili sayfadan güncellenmelidir.");
       return;
     }
     setIsEditing(true);
+    const cf = item.custom_fields || {};
+    const isBill = item.source_type === "bill" || Boolean(cf.bill_type) || item.category?.toLowerCase().includes("fatura");
     setFormData({
       id: item.id,
       expense_date: item.expense_date || new Date().toISOString().split("T")[0],
@@ -307,8 +417,14 @@ export function GunlukGiderlerClient({
       amount: item.amount || 0,
       status: item.status || "Ödendi",
       payment_method: item.payment_method || "Nakit",
-      source_type: item.source_type || "manual",
+      source_type: isBill ? "bill" : (item.source_type || "manual"),
       notes: item.notes || "",
+      custom_fields: {
+        bill_type: cf.bill_type || (item.category?.toLowerCase().includes("su") ? "su" : item.category?.toLowerCase().includes("gaz") ? "dogalgaz" : "elektrik"),
+        is_official: cf.is_official !== undefined ? cf.is_official : true,
+        due_date: cf.due_date || item.expense_date || new Date().toISOString().split("T")[0],
+        subscriber_no: cf.subscriber_no || "",
+      },
     });
     setIsModalOpen(true);
   }
@@ -370,11 +486,20 @@ export function GunlukGiderlerClient({
       case "genel":
         return {
           title: "Genel Şirket Giderleri",
-          subtitle: "Mali müşavir, kira, elektrik, su, doğalgaz, internet, sigorta ve sabit giderler.",
+          subtitle: "Mali müşavir, kira, aidat, sigorta ve kurumsal sabit giderler.",
           icon: Building2,
           badgeColor: "bg-purple-100 text-purple-800",
           buttonLabel: "+ Genel Gider Ekle",
           buttonColor: "bg-purple-600 hover:bg-purple-700 text-white",
+        };
+      case "faturalar":
+        return {
+          title: "Fatura ve Abonelikler (Elektrik, Su, Doğalgaz)",
+          subtitle: "Resmi şirket ve şahsi faturalar, son ödeme vadesi takibi ve anlık hatırlatıcılar.",
+          icon: Receipt,
+          badgeColor: "bg-amber-100 text-amber-800",
+          buttonLabel: "+ Fatura Ekle",
+          buttonColor: "bg-amber-600 hover:bg-amber-700 text-white",
         };
       case "gelir":
         return {
@@ -548,6 +673,32 @@ export function GunlukGiderlerClient({
         <button
           type="button"
           onClick={() => {
+            setActiveTab("faturalar");
+            setFilterCategory("all");
+          }}
+          className={`flex-1 min-w-[170px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black transition-all ${
+            activeTab === "faturalar"
+              ? "bg-white text-amber-700 shadow-sm ring-1 ring-slate-200"
+              : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
+          }`}
+        >
+          <Receipt size={16} />
+          <span>Faturalar & Enerji</span>
+          <span className={`px-2 py-0.5 text-[10px] rounded-full font-mono ${
+            activeTab === "faturalar"
+              ? "bg-amber-100 text-amber-800"
+              : overdueBills.length > 0
+              ? "bg-rose-500 text-white font-bold animate-pulse"
+              : "bg-slate-200 text-slate-600"
+          }`}>
+            {billItems.length}
+            {overdueBills.length > 0 && ` (${overdueBills.length} Gecikmiş)`}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
             setActiveTab("gelir");
             setFilterCategory("all");
           }}
@@ -689,15 +840,145 @@ export function GunlukGiderlerClient({
           <div className="bg-white p-4 rounded-xl border border-border shadow-xs">
             <span className="text-xs text-slate-600 font-medium flex items-center gap-1.5">
               <Sparkles size={14} />
-              Kira & Muhasebe & Faturalar
+              Kira & Muhasebe Sabit Yükü
             </span>
             <p className="text-sm font-bold text-slate-700 mt-2">
-              Sabit & Kurumsal İşletme Yükü
+              Kurumsal İşletme Giderleri
             </p>
             <span className="text-[11px] text-slate-400 mt-1 block">
-              Mali müşavir, aidat, enerji, kira vb.
+              Mali müşavir, aidat, kira, sigorta vb.
             </span>
           </div>
+        </div>
+      )}
+
+      {activeTab === "faturalar" && (
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 animate-in fade-in duration-150">
+          <div className="bg-white p-4 rounded-xl border border-border shadow-xs">
+            <span className="text-xs text-amber-600 font-medium flex items-center gap-1.5">
+              <Receipt size={14} />
+              Toplam Fatura Tutarı
+            </span>
+            <p className="text-2xl font-black text-amber-700 mt-1">
+              {formatCurrency(totalBillExpense)}
+            </p>
+            <span className="text-[11px] text-slate-400 mt-1 block">
+              {billItems.length} Fatura / Abonelik
+            </span>
+          </div>
+
+          <div className="bg-white p-4 rounded-xl border border-border shadow-xs">
+            <span className="text-xs text-emerald-600 font-medium flex items-center gap-1.5">
+              <CheckCircle2 size={14} />
+              Ödenen Faturalar
+            </span>
+            <p className="text-2xl font-black text-emerald-600 mt-1">
+              {formatCurrency(paidBillExpense)}
+            </p>
+            <span className="text-[11px] text-slate-400 mt-1 block">
+              {billItems.filter((e) => e.status === "Ödendi").length} Fatura Ödendi
+            </span>
+          </div>
+
+          <div className="bg-white p-4 rounded-xl border border-border shadow-xs">
+            <span className="text-xs text-rose-600 font-medium flex items-center gap-1.5">
+              <XCircle size={14} />
+              Bekleyen / Vadeli Faturalar
+            </span>
+            <p className="text-2xl font-black text-rose-600 mt-1">
+              {formatCurrency(unpaidBillExpense)}
+            </p>
+            <span className="text-[11px] text-slate-400 mt-1 block">
+              {billItems.filter((e) => e.status !== "Ödendi").length} Fatura Ödeme Bekliyor
+            </span>
+          </div>
+
+          <div className="bg-white p-4 rounded-xl border border-border shadow-xs">
+            <span className="text-xs text-slate-600 font-medium flex items-center gap-1.5">
+              <Building2 size={14} />
+              Resmi / Şahsi Dağılımı
+            </span>
+            <div className="mt-1 space-y-1">
+              <div className="flex justify-between text-xs">
+                <span className="text-blue-700 font-bold">🏢 Şirket (Resmi):</span>
+                <span className="font-black text-slate-800">{formatCurrency(officialBillExpense)}</span>
+              </div>
+              <div className="flex justify-between text-xs">
+                <span className="text-purple-700 font-bold">👤 Şahsi (Bireysel):</span>
+                <span className="font-black text-slate-800">{formatCurrency(personalBillExpense)}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SON ÖDEME TARİHİ (VADE) HATIRLATICI VE BİLDİRİM ŞERİDİ */}
+      {(overdueBills.length > 0 || todayBills.length > 0 || (upcomingBills.length > 0 && activeTab === "faturalar")) && (
+        <div className="space-y-2 animate-in fade-in duration-200">
+          {overdueBills.length > 0 && (
+            <div className="p-3.5 bg-rose-50 border-2 border-rose-300 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-rose-950 shadow-xs">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-rose-600 text-white flex items-center justify-center font-black text-sm shrink-0 animate-bounce">
+                  ⚠️
+                </div>
+                <div>
+                  <span className="text-xs font-black uppercase tracking-wide text-rose-900 block">
+                    GECİKMİŞ FATURA UYARISI: {overdueBills.length} adet faturanın son ödeme tarihi geçti!
+                  </span>
+                  <span className="text-[11px] text-rose-700">
+                    Geciken faturalar: {overdueBills.map((b) => `${b.description || b.category} (${formatCurrency(b.amount)})`).join(" • ")}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("faturalar");
+                  setFilterStatus("bekleyen");
+                }}
+                className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl whitespace-nowrap shadow-xs transition"
+              >
+                Gecikenleri Göster
+              </button>
+            </div>
+          )}
+
+          {todayBills.length > 0 && (
+            <div className="p-3 bg-amber-50 border border-amber-300 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-amber-950 shadow-xs">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center font-bold text-sm shrink-0">
+                  🔔
+                </div>
+                <div>
+                  <span className="text-xs font-black text-amber-900 block">
+                    BUGÜN SON GÜN: {todayBills.length} adet faturanın vadesi bugün doluyor!
+                  </span>
+                  <span className="text-[11px] text-amber-800">
+                    {todayBills.map((b) => `${b.description || b.category} (${formatCurrency(b.amount)})`).join(" • ")}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("faturalar");
+                  setFilterStatus("bekleyen");
+                }}
+                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl whitespace-nowrap shadow-xs transition"
+              >
+                Bugün Öde
+              </button>
+            </div>
+          )}
+
+          {upcomingBills.length > 0 && activeTab === "faturalar" && (
+            <div className="p-2.5 bg-blue-50/80 border border-blue-200 rounded-xl flex items-center gap-2 text-blue-900 text-xs">
+              <Clock size={14} className="text-blue-600 shrink-0" />
+              <span>
+                <strong>Yaklaşan 7 Gün:</strong> {upcomingBills.length} adet fatura yaklaşıyor (Toplam {formatCurrency(upcomingBills.reduce((s, b) => s + Number(b.amount || 0), 0))}).
+              </span>
+            </div>
+          )}
         </div>
       )}
 
@@ -881,6 +1162,26 @@ export function GunlukGiderlerClient({
             </div>
           )}
 
+          {activeTab === "faturalar" && (
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-slate-400 font-semibold flex items-center gap-1">
+                <Filter size={13} /> Fatura Türü:
+              </span>
+              <select
+                value={filterCategory}
+                onChange={(e) => setFilterCategory(e.target.value)}
+                className="text-xs border border-border rounded-xl px-2.5 py-1.5 bg-white font-semibold text-slate-700 focus:outline-hidden"
+              >
+                <option value="all">Tüm Faturalar ({billItems.length})</option>
+                {BILL_EXPENSE_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {activeTab === "gelir" && (
             <div className="flex items-center gap-2">
               <span className="text-xs text-slate-400 font-semibold flex items-center gap-1">
@@ -993,10 +1294,30 @@ export function GunlukGiderlerClient({
                   const isGeneral = e.source_type === "general";
                   const isFuel = e.source_type === "vehicle_fuel";
                   const isAdvance = e.source_type === "employee_advance";
+                  const isBill =
+                    e.source_type === "bill" ||
+                    Boolean(e.custom_fields?.bill_type) ||
+                    e.category === "Elektrik, Su, Doğalgaz" ||
+                    BILL_EXPENSE_CATEGORIES.includes(e.category) ||
+                    e.category?.toLowerCase().includes("fatura") ||
+                    e.category?.toLowerCase().includes("elektrik") ||
+                    e.category?.toLowerCase().includes("su") ||
+                    e.category?.toLowerCase().includes("doğalgaz");
                   const isPaid = e.status === "Ödendi";
 
+                  const cf = e.custom_fields || {};
+                  const isOfficial = cf.is_official !== false;
+                  const dueDate = cf.due_date || (isBill ? e.expense_date : undefined);
+                  const isOverdue = isBill && !isPaid && dueDate && dueDate < todayStr;
+                  const isDueToday = isBill && !isPaid && dueDate && dueDate === todayStr;
+
                   return (
-                    <tr key={e.id} className="hover:bg-slate-50 transition">
+                    <tr
+                      key={e.id}
+                      className={`hover:bg-slate-50 transition ${
+                        isOverdue ? "bg-rose-50/50" : isDueToday ? "bg-amber-50/50" : ""
+                      }`}
+                    >
                       {/* Tarih */}
                       <td className="py-3 px-4 font-bold text-slate-900 font-mono whitespace-nowrap">
                         {formatDate(e.expense_date)}
@@ -1004,7 +1325,35 @@ export function GunlukGiderlerClient({
 
                       {/* Tür & Kaynak Rozeti */}
                       <td className="py-3 px-4 whitespace-nowrap">
-                        {isIncome ? (
+                        {isBill ? (
+                          <div className="flex flex-col gap-1 items-start">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-200">
+                              {cf.bill_type === "su" ? (
+                                <Droplet size={11} className="text-blue-600" />
+                              ) : cf.bill_type === "dogalgaz" ? (
+                                <Flame size={11} className="text-orange-600" />
+                              ) : (
+                                <Zap size={11} className="text-amber-600" />
+                              )}
+                              {e.category?.includes("Elektrik")
+                                ? "Elektrik"
+                                : e.category?.includes("Su")
+                                ? "Su"
+                                : e.category?.includes("Doğalgaz") || e.category?.includes("dogalgaz")
+                                ? "Doğalgaz"
+                                : "Fatura"}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[9px] font-bold ${
+                                isOfficial
+                                  ? "bg-blue-50 text-blue-800 border border-blue-200"
+                                  : "bg-purple-50 text-purple-800 border border-purple-200"
+                              }`}
+                            >
+                              {isOfficial ? "🏢 Resmi (Şirket)" : "👤 Şahsi"}
+                            </span>
+                          </div>
+                        ) : isIncome ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-900 border border-emerald-200">
                             <TrendingUp size={11} />
                             Kasa Geliri
@@ -1037,9 +1386,42 @@ export function GunlukGiderlerClient({
                         {e.category}
                       </td>
 
-                      {/* Açıklama */}
+                      {/* Açıklama & Vade Bilgisi */}
                       <td className="py-3 px-4 font-medium text-slate-800 max-w-xs sm:max-w-md">
-                        {e.description}
+                        <div>{e.description}</div>
+                        {isBill && (
+                          <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px]">
+                            {dueDate && (
+                              <span
+                                className={`inline-flex items-center gap-1 font-semibold ${
+                                  isOverdue
+                                    ? "text-rose-600 font-bold"
+                                    : isDueToday
+                                    ? "text-amber-700 font-bold"
+                                    : "text-slate-500"
+                                }`}
+                              >
+                                <Calendar size={11} />
+                                Son Ödeme (Vade): {formatDate(dueDate)}
+                                {isOverdue && (
+                                  <span className="px-1 py-0.2 rounded bg-rose-600 text-white text-[9px] font-black animate-pulse">
+                                    GECİKTİ
+                                  </span>
+                                )}
+                                {isDueToday && (
+                                  <span className="px-1 py-0.2 rounded bg-amber-500 text-white text-[9px] font-black">
+                                    BUGÜN SON GÜN
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                            {cf.subscriber_no && (
+                              <span className="text-slate-400 font-mono text-[10px]">
+                                Abone No: {cf.subscriber_no}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </td>
 
                       {/* Tutar */}
@@ -1054,19 +1436,22 @@ export function GunlukGiderlerClient({
                         {e.payment_method || "Nakit"}
                       </td>
 
-                      {/* Durum (Tıklanabilir Toggle) */}
+                      {/* Durum (Tıklanabilir Hızlı Toggle) */}
                       <td className="py-3 px-4 text-center whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => handleToggleStatus(e.id, e.status)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold transition shadow-2xs ${
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold transition shadow-2xs ${
                             isPaid
                               ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                              : isOverdue
+                              ? "bg-rose-600 text-white hover:bg-rose-700 font-black animate-pulse"
                               : "bg-rose-100 text-rose-800 hover:bg-rose-200"
                           }`}
+                          title="Durumu Değiştirmek İçin Tıklayın"
                         >
                           {isPaid ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
-                          <span>{isPaid ? "Ödendi" : "Ödenmedi"}</span>
+                          <span>{isPaid ? "✓ Ödendi" : isBill ? "Öde (Ödenmedi)" : "Ödenmedi"}</span>
                         </button>
                       </td>
 
@@ -1203,6 +1588,32 @@ export function GunlukGiderlerClient({
                     onClick={() => {
                       setFormData({
                         ...formData,
+                        source_type: "bill",
+                        category: BILL_EXPENSE_CATEGORIES[0],
+                        status: "Ödenmedi",
+                        custom_fields: {
+                          bill_type: "elektrik",
+                          is_official: true,
+                          due_date: new Date().toISOString().split("T")[0],
+                          subscriber_no: "",
+                        },
+                      });
+                    }}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                      formData.source_type === "bill"
+                        ? "bg-white text-amber-700 shadow-xs ring-1 ring-amber-300"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <Receipt size={14} />
+                    <span>Fatura & Enerji</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormData({
+                        ...formData,
                         source_type: "income",
                         category: INCOME_CATEGORIES[0],
                       });
@@ -1219,11 +1630,112 @@ export function GunlukGiderlerClient({
                 </div>
               </div>
 
+              {/* FATURA ÖZEL ALANLARI: RESMİ/ŞAHSİ, VADE, ABONE NO */}
+              {formData.source_type === "bill" && (
+                <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-2xl space-y-3">
+                  <span className="text-[11px] font-bold text-amber-900 uppercase tracking-wider block">
+                    Fatura Niteliği ve Vade Bilgileri
+                  </span>
+
+                  {/* Resmi vs Şahsi Seçimi */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1.5">
+                      Fatura Türü / Aidiyeti *
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormData({
+                            ...formData,
+                            custom_fields: { ...(formData.custom_fields || {}), is_official: true },
+                          })
+                        }
+                        className={`p-2 rounded-xl border text-left transition flex items-center gap-2 ${
+                          formData.custom_fields?.is_official !== false
+                            ? "bg-blue-600 text-white border-blue-600 shadow-xs font-bold"
+                            : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+                        }`}
+                      >
+                        <Building2 size={16} />
+                        <div>
+                          <div className="text-xs font-bold">🏢 Resmi (Şirket)</div>
+                          <div className={`text-[10px] ${formData.custom_fields?.is_official !== false ? "text-blue-100" : "text-slate-400"}`}>
+                            Şirket gideri, KDV/Gider yazılır
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormData({
+                            ...formData,
+                            custom_fields: { ...(formData.custom_fields || {}), is_official: false },
+                          })
+                        }
+                        className={`p-2 rounded-xl border text-left transition flex items-center gap-2 ${
+                          formData.custom_fields?.is_official === false
+                            ? "bg-purple-600 text-white border-purple-600 shadow-xs font-bold"
+                            : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+                        }`}
+                      >
+                        <UserCheck size={16} />
+                        <div>
+                          <div className="text-xs font-bold">👤 Şahsi (Bireysel)</div>
+                          <div className={`text-[10px] ${formData.custom_fields?.is_official === false ? "text-purple-100" : "text-slate-400"}`}>
+                            Ortak / Şahsi kullanım faturası
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-amber-200/60">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Son Ödeme Tarihi (Vade) *
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={formData.custom_fields?.due_date || formData.expense_date}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            custom_fields: { ...(formData.custom_fields || {}), due_date: e.target.value },
+                          })
+                        }
+                        className="w-full px-3 py-2 text-xs border border-amber-300 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-amber-500/40 bg-white font-bold"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Abone / Sayaç / Tesisat No
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Örn: 104829103"
+                        value={formData.custom_fields?.subscriber_no || ""}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            custom_fields: { ...(formData.custom_fields || {}), subscriber_no: e.target.value },
+                          })
+                        }
+                        className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-amber-500/40 bg-white font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Tarih ve Kategori */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Tarih *
+                    Fatura / İşlem Tarihi *
                   </label>
                   <input
                     type="date"
@@ -1240,10 +1752,28 @@ export function GunlukGiderlerClient({
                   </label>
                   <select
                     value={formData.category}
-                    onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                    onChange={(e) => {
+                      const cat = e.target.value;
+                      const billType = cat.toLowerCase().includes("su")
+                        ? "su"
+                        : cat.toLowerCase().includes("gaz")
+                        ? "dogalgaz"
+                        : "elektrik";
+                      setFormData({
+                        ...formData,
+                        category: cat,
+                        custom_fields: { ...(formData.custom_fields || {}), bill_type: billType },
+                      });
+                    }}
                     className="w-full px-3 py-2 text-xs border border-border rounded-xl focus:outline-hidden focus:ring-2 focus:ring-brand-gold/40 bg-white"
                   >
-                    {formData.source_type === "general"
+                    {formData.source_type === "bill"
+                      ? BILL_EXPENSE_CATEGORIES.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))
+                      : formData.source_type === "general"
                       ? GENERAL_EXPENSE_CATEGORIES.map((cat) => (
                           <option key={cat} value={cat}>
                             {cat}
@@ -1273,8 +1803,10 @@ export function GunlukGiderlerClient({
                   type="text"
                   required
                   placeholder={
-                    formData.source_type === "general"
-                      ? "Örn: Metin Demir Muhasebe Ücreti, Ofis Kirası, Elektrik Faturası..."
+                    formData.source_type === "bill"
+                      ? "Örn: BEDAŞ Merkez Ofis Elektrik Faturası, İSKİ Su, İGDAŞ Doğalgaz..."
+                      : formData.source_type === "general"
+                      ? "Örn: Metin Demir Muhasebe Ücreti, Ofis Kirası..."
                       : formData.source_type === "income"
                       ? "Örn: Ahmet Bey Elden Kasa Ödemesi, Hurda Demir Satışı..."
                       : "Örn: Ofis mutfak çay-şeker alışverişi, kargo bedeli..."

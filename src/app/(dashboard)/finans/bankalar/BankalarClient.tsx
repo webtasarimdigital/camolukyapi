@@ -121,6 +121,12 @@ export function BankalarClient({
     total_installments: 12,
     start_date: new Date().toISOString().split("T")[0],
     due_day: 15,
+    bsmv_rate: 5,
+    kkdf_rate: 0,
+    commission_rate: 0,
+    commission_amount: 0,
+    loan_structure: "standard",
+    periods: [],
     notes: "",
   });
 
@@ -342,6 +348,15 @@ export function BankalarClient({
       total_installments: 12,
       start_date: new Date().toISOString().split("T")[0],
       due_day: 15,
+      bsmv_rate: 5,
+      kkdf_rate: 0,
+      commission_rate: 0,
+      commission_amount: 0,
+      loan_structure: "standard",
+      periods: [
+        { start_month: 1, end_month: 3, interest_rate: 52, commission_rate: 1.5, commission_amount: 0 },
+        { start_month: 4, end_month: 6, interest_rate: 49, commission_rate: 1.0, commission_amount: 0 },
+      ],
       notes: "",
     });
     setIsLoanModalOpen(true);
@@ -349,6 +364,7 @@ export function BankalarClient({
 
   function openEditLoanModal(loan: any) {
     setEditingLoanId(loan.id);
+    const cf = loan.custom_fields || {};
     setLoanFormData({
       id: loan.id,
       bank_name: loan.bank_name || "",
@@ -361,9 +377,51 @@ export function BankalarClient({
       total_installments: Number(loan.total_installments) || 12,
       start_date: loan.start_date || new Date().toISOString().split("T")[0],
       due_day: Number(loan.due_day) || 15,
+      bsmv_rate: cf.bsmv_rate !== undefined ? Number(cf.bsmv_rate) : 5,
+      kkdf_rate: cf.kkdf_rate !== undefined ? Number(cf.kkdf_rate) : 0,
+      commission_rate: cf.commission_rate !== undefined ? Number(cf.commission_rate) : 0,
+      commission_amount: cf.commission_amount !== undefined ? Number(cf.commission_amount) : 0,
+      loan_structure: cf.loan_structure || "standard",
+      periods: Array.isArray(cf.periods) ? cf.periods : [],
       notes: loan.notes || "",
     });
     setIsLoanModalOpen(true);
+  }
+
+  function handleAddPeriod() {
+    setLoanFormData((prev: any) => {
+      const cur = Array.isArray(prev.periods) ? prev.periods : [];
+      const lastEnd = cur.length > 0 ? Number(cur[cur.length - 1].end_month) : 0;
+      const total = Number(prev.total_installments) || 12;
+      return {
+        ...prev,
+        periods: [
+          ...cur,
+          {
+            start_month: lastEnd + 1,
+            end_month: Math.min(total, lastEnd + 3),
+            interest_rate: cur.length > 0 ? cur[cur.length - 1].interest_rate : 50,
+            commission_rate: 1.0,
+            commission_amount: 0,
+          },
+        ],
+      };
+    });
+  }
+
+  function handleUpdatePeriod(idx: number, field: string, val: any) {
+    setLoanFormData((prev: any) => {
+      const updated = [...(prev.periods || [])];
+      updated[idx] = { ...updated[idx], [field]: val };
+      return { ...prev, periods: updated };
+    });
+  }
+
+  function handleRemovePeriod(idx: number) {
+    setLoanFormData((prev: any) => ({
+      ...prev,
+      periods: (prev.periods || []).filter((_: any, i: number) => i !== idx),
+    }));
   }
 
   async function handleSaveLoan(e: React.FormEvent) {
@@ -372,6 +430,14 @@ export function BankalarClient({
       const res = await saveBankLoan({
         ...loanFormData,
         id: editingLoanId || undefined,
+        custom_fields: {
+          bsmv_rate: Number(loanFormData.bsmv_rate ?? 5),
+          kkdf_rate: Number(loanFormData.kkdf_rate ?? 0),
+          commission_rate: Number(loanFormData.commission_rate ?? 0),
+          commission_amount: Number(loanFormData.commission_amount ?? 0),
+          loan_structure: loanFormData.loan_structure || "standard",
+          periods: loanFormData.periods || [],
+        },
       });
       if (res.success && res.data) {
         window.location.reload();
@@ -914,16 +980,27 @@ export function BankalarClient({
                     </div>
 
                     {/* AYLIK ÖDEME PLANI TABLOSU (Sayısal Sıralı #1, #2, #3 ... #18) */}
-                    {isExpanded && (
-                      <div className="border-t border-border p-4 bg-white">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                    {isExpanded && (() => {
+                      const loanCf = loan.custom_fields || {};
+                      const totalPlanPrincipal = installments.reduce((sum: number, i: any) => sum + Number(i.principal_portion || 0), 0) || Number(loan.principal_amount || 0);
+                      const totalPlanInterest = installments.reduce((sum: number, i: any) => sum + Number(i.interest_portion || 0), 0);
+                      const totalPlanBsmv = installments.reduce((sum: number, i: any) => sum + Number(i.custom_fields?.bsmv_amount || 0), 0);
+                      const totalPlanKkdf = installments.reduce((sum: number, i: any) => sum + Number(i.custom_fields?.kkdf_amount || 0), 0);
+                      const totalPlanCommission = installments.reduce((sum: number, i: any) => sum + Number(i.custom_fields?.commission_amount || 0), 0);
+                      const totalPlanRepayment = installments.reduce((sum: number, i: any) => sum + Number(i.amount || 0), 0);
+
+                      return (
+                      <div className="border-t border-border p-4 bg-white space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                           <div>
                             <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                               <Calendar size={14} className="text-brand-gold" />
                               {loan.bank_name} — Aylık Taksit Ödeme Planı ({installments.length} Taksit)
                             </h4>
                             <p className="text-[11px] text-slate-500 mt-0.5">
-                              Taksit tutarını değiştirdiğinizde kalan taksitler otomatik dengelenir. Kısmi ödeme yapabilirsiniz.
+                              {loanCf.loan_structure === "periodic"
+                                ? "Dönemsel ticari kredi faiz, BSMV, KKDF ve komisyon amortisman planı."
+                                : "Banka formatında anapara, faiz, vergi ve komisyon dökümü."}
                             </p>
                           </div>
 
@@ -936,22 +1013,55 @@ export function BankalarClient({
                           />
                         </div>
 
+                        {/* Kredi Finansal Özet Kartları (Banka Formatında) */}
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                          <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+                            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Toplam Anapara</span>
+                            <span className="text-xs font-black text-slate-900 mt-0.5 block">{formatCurrency(totalPlanPrincipal)}</span>
+                          </div>
+                          <div className="bg-purple-50/70 border border-purple-200 rounded-xl p-2.5">
+                            <span className="text-[10px] font-bold text-purple-700 uppercase tracking-wider block">Toplam Faiz</span>
+                            <span className="text-xs font-black text-purple-900 mt-0.5 block">{formatCurrency(totalPlanInterest)}</span>
+                          </div>
+                          <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-2.5">
+                            <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider block">BSMV (%{loanCf.bsmv_rate ?? 5})</span>
+                            <span className="text-xs font-black text-amber-900 mt-0.5 block">{formatCurrency(totalPlanBsmv)}</span>
+                          </div>
+                          <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+                            <span className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">KKDF (%{loanCf.kkdf_rate ?? 0})</span>
+                            <span className="text-xs font-black text-slate-800 mt-0.5 block">{formatCurrency(totalPlanKkdf)}</span>
+                          </div>
+                          <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-2.5">
+                            <span className="text-[10px] font-bold text-blue-700 uppercase tracking-wider block">Banka Komisyonu</span>
+                            <span className="text-xs font-black text-blue-900 mt-0.5 block">{formatCurrency(totalPlanCommission)}</span>
+                          </div>
+                          <div className="bg-emerald-50/80 border border-emerald-300 rounded-xl p-2.5">
+                            <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">Toplam Geri Ödeme</span>
+                            <span className="text-xs font-black text-emerald-900 mt-0.5 block">{formatCurrency(totalPlanRepayment)}</span>
+                          </div>
+                        </div>
+
                         <InteractiveTable tableId={`loan-installments-${loan.id}`}>
                           <table className="w-full text-left text-xs">
-                            <thead className="bg-slate-50 text-slate-600 font-bold uppercase text-[11px] border-b border-border">
+                            <thead className="bg-slate-50 text-slate-600 font-bold uppercase text-[10px] border-b border-border">
                               <tr>
-                                <th className="py-2.5 px-3 text-center">Taksit #</th>
-                                <th className="py-2.5 px-3">Vade Tarihi</th>
-                                <th className="py-2.5 px-3 text-right">Taksit Tutarı</th>
-                                <th className="py-2.5 px-3 text-right">Ödenen / Kalan</th>
-                                <th className="py-2.5 px-3 text-right">Anapara</th>
-                                <th className="py-2.5 px-3 text-right">Faiz</th>
-                                <th className="py-2.5 px-3 text-center">Durum</th>
-                                <th className="py-2.5 px-3">Ödeme Tarihi</th>
-                                <th className="py-2.5 px-3 text-center">İşlemler</th>
+                                <th className="py-2 px-2 text-center">Taksit #</th>
+                                <th className="py-2 px-2">Vade Tarihi</th>
+                                <th className="py-2 px-2 text-right">Kalan Anapara</th>
+                                <th className="py-2 px-2 text-center">Faiz %</th>
+                                <th className="py-2 px-2 text-right">Anapara</th>
+                                <th className="py-2 px-2 text-right">Faiz</th>
+                                <th className="py-2 px-2 text-right">BSMV</th>
+                                <th className="py-2 px-2 text-right">KKDF</th>
+                                <th className="py-2 px-2 text-right">Komisyon</th>
+                                <th className="py-2 px-2 text-right">Toplam Taksit</th>
+                                <th className="py-2 px-2 text-right">Ödenen / Kalan</th>
+                                <th className="py-2 px-2 text-center">Durum</th>
+                                <th className="py-2 px-2">Ödeme Tarihi</th>
+                                <th className="py-2 px-2 text-center">İşlemler</th>
                                 {/* Özel Sütun Başlıkları */}
                                 {instCols.map((col) => (
-                                  <th key={col.column_key} className="py-2.5 px-3">
+                                  <th key={col.column_key} className="py-2 px-2">
                                     {col.column_name}
                                   </th>
                                 ))}
@@ -979,45 +1089,51 @@ export function BankalarClient({
                                       isToday ? "bg-amber-50/60 font-semibold" : isOverdue ? "bg-rose-50/40" : ""
                                     }`}
                                   >
-                                    <td className="py-2.5 px-3 text-center font-bold text-slate-800">
+                                    <td className="py-2 px-2 text-center font-bold text-slate-800">
                                       #{inst.installment_no}
                                     </td>
-                                    <td className="py-2.5 px-3 font-medium text-slate-800 whitespace-nowrap">
+                                    <td className="py-2 px-2 font-medium text-slate-800 whitespace-nowrap">
                                       {formatDate(inst.due_date)}
                                       {isToday && (
-                                        <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500 text-white">
+                                        <span className="ml-1 px-1 py-0.2 rounded text-[9px] font-bold bg-amber-500 text-white">
                                           BUGÜN
                                         </span>
                                       )}
                                       {isOverdue && (
-                                        <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-600 text-white">
+                                        <span className="ml-1 px-1 py-0.2 rounded text-[9px] font-bold bg-rose-600 text-white">
                                           GECİKMİŞ
                                         </span>
                                       )}
                                     </td>
-                                    <td className="py-2.5 px-3 text-right font-black text-slate-900 whitespace-nowrap">
-                                      {formatCurrency(inst.amount)}
+                                    <td className="py-2 px-2 text-right text-slate-600 whitespace-nowrap font-mono text-[11px]">
+                                      {customFields.remaining_principal !== undefined ? formatCurrency(customFields.remaining_principal) : "—"}
                                     </td>
-                                    <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                                      {paidAmount > 0 && (
-                                        <div className="text-emerald-700 font-bold text-[11px]">
-                                          Ödendi: {formatCurrency(paidAmount)}
-                                        </div>
-                                      )}
-                                      {remainingAmount > 0 && paidAmount > 0 && (
-                                        <div className="text-rose-600 font-bold text-[11px]">
-                                          Kalan: {formatCurrency(remainingAmount)}
-                                        </div>
-                                      )}
-                                      {paidAmount === 0 && (
-                                        <span className="text-slate-400 text-xs">—</span>
-                                      )}
+                                    <td className="py-2 px-2 text-center text-purple-700 font-bold whitespace-nowrap text-[11px]">
+                                      %{customFields.interest_rate !== undefined ? customFields.interest_rate : (loan.interest_rate || 0)}
                                     </td>
-                                    <td className="py-2.5 px-3 text-right text-slate-600 whitespace-nowrap">
+                                    <td className="py-2 px-2 text-right text-slate-700 whitespace-nowrap font-medium text-[11px]">
                                       {formatCurrency(inst.principal_portion || 0)}
                                     </td>
-                                    <td className="py-2.5 px-3 text-right text-slate-600 whitespace-nowrap">
+                                    <td className="py-2 px-2 text-right text-purple-700 whitespace-nowrap font-medium text-[11px]">
                                       {formatCurrency(inst.interest_portion || 0)}
+                                    </td>
+                                    <td className="py-2 px-2 text-right text-amber-700 whitespace-nowrap text-[11px]">
+                                      {formatCurrency(customFields.bsmv_amount || 0)}
+                                    </td>
+                                    <td className="py-2 px-2 text-right text-slate-500 whitespace-nowrap text-[11px]">
+                                      {formatCurrency(customFields.kkdf_amount || 0)}
+                                    </td>
+                                    <td className="py-2 px-2 text-right text-blue-700 whitespace-nowrap font-medium text-[11px]">
+                                      {customFields.commission_amount > 0 ? (
+                                        <span className="bg-blue-50 text-blue-700 px-1 py-0.5 rounded border border-blue-200">
+                                          {formatCurrency(customFields.commission_amount)}
+                                        </span>
+                                      ) : (
+                                        "—"
+                                      )}
+                                    </td>
+                                    <td className="py-2 px-2 text-right font-black text-slate-900 whitespace-nowrap text-xs">
+                                      {formatCurrency(inst.amount)}
                                     </td>
                                     <td className="py-2.5 px-3 text-center whitespace-nowrap">
                                       {isPaid ? (
@@ -1121,7 +1237,8 @@ export function BankalarClient({
                           </table>
                         </InteractiveTable>
                       </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 );
               })}
@@ -1889,10 +2006,44 @@ export function BankalarClient({
                 </div>
               </div>
 
+              {/* KREDİ YAPISI SEÇİMİ */}
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl space-y-2">
+                <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block">
+                  Kredi Yapısı / Modeli
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLoanFormData((prev: any) => ({ ...prev, loan_structure: "standard" }))}
+                    className={`p-2.5 rounded-xl border text-left transition ${
+                      loanFormData.loan_structure !== "periodic"
+                        ? "border-brand-gold bg-amber-50/60 font-bold text-slate-900 shadow-2xs"
+                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                    }`}
+                  >
+                    <div className="text-xs font-bold text-slate-800">📌 Sabit Oranlı Kredi</div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">Tüm vade boyunca sabit faiz ve eşit taksit</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setLoanFormData((prev: any) => ({ ...prev, loan_structure: "periodic" }))}
+                    className={`p-2.5 rounded-xl border text-left transition ${
+                      loanFormData.loan_structure === "periodic"
+                        ? "border-purple-500 bg-purple-50/70 font-bold text-purple-950 shadow-2xs"
+                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                    }`}
+                  >
+                    <div className="text-xs font-bold text-purple-900">📊 Parçalı / Dönemsel Kredi</div>
+                    <div className="text-[10px] text-purple-700/80 mt-0.5">Örn: 1-3 ay %52, 4-6 ay %49 + 3 aylık komisyon</div>
+                  </button>
+                </div>
+              </div>
+
               {/* ANAPARA, FAİZ VE TAKSİT TUTARLARI */}
               <div className="p-3 bg-amber-50/60 border border-amber-200 rounded-2xl space-y-3">
                 <span className="text-[11px] font-bold text-amber-900 uppercase tracking-wider block">
-                  Kredi Tutarları ve Faiz Oranı
+                  Kredi Tutarları ve Temel Parametreler
                 </span>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1912,30 +2063,41 @@ export function BankalarClient({
                     />
                   </div>
 
-                  <div>
-                    <label className="block text-[11px] font-semibold text-purple-900 mb-1">
-                      Faiz Oranı (%)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      placeholder="%3.9"
-                      value={loanFormData.interest_rate}
-                      onChange={(e) =>
-                        setLoanFormData((prev: any) => ({ ...prev, interest_rate: e.target.value }))
-                      }
-                      className="w-full px-3 py-2 text-xs font-bold text-purple-800 bg-white border border-purple-200 rounded-xl"
-                    />
-                  </div>
+                  {loanFormData.loan_structure !== "periodic" ? (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-purple-900 mb-1">
+                        Yıllık / Aylık Faiz (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        placeholder="%3.9 veya %50"
+                        value={loanFormData.interest_rate}
+                        onChange={(e) =>
+                          setLoanFormData((prev: any) => ({ ...prev, interest_rate: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 text-xs font-bold text-purple-800 bg-white border border-purple-200 rounded-xl"
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-purple-900 mb-1">
+                        Dönem Sayısı
+                      </label>
+                      <div className="px-3 py-2 text-xs font-bold text-purple-800 bg-purple-100/70 border border-purple-200 rounded-xl">
+                        {(loanFormData.periods || []).length} Farklı Oran Dönemi
+                      </div>
+                    </div>
+                  )}
 
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      Aylık Taksit (₺) *
+                      Aylık Taksit (₺)
                     </label>
                     <input
                       type="number"
                       step="0.01"
-                      required
+                      placeholder="Otomatik amortisman"
                       value={loanFormData.monthly_installment}
                       onChange={(e) =>
                         setLoanFormData((prev: any) => ({ ...prev, monthly_installment: e.target.value }))
@@ -1992,7 +2154,175 @@ export function BankalarClient({
                     />
                   </div>
                 </div>
+
+                {/* VERGİ VE KOMİSYON ORANLARI (Banka Standartlarında) */}
+                <div className="pt-2 border-t border-amber-200/60 space-y-2">
+                  <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block">
+                    Banka Vergileri ve Komisyonu
+                  </span>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div>
+                      <label className="block text-[10px] font-bold text-amber-800 mb-1">BSMV Oranı (%)</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={loanFormData.bsmv_rate}
+                        onChange={(e) =>
+                          setLoanFormData((prev: any) => ({ ...prev, bsmv_rate: e.target.value }))
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs font-bold bg-white border border-slate-200 rounded-xl"
+                        placeholder="%5"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 mb-1">KKDF Oranı (%)</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={loanFormData.kkdf_rate}
+                        onChange={(e) =>
+                          setLoanFormData((prev: any) => ({ ...prev, kkdf_rate: e.target.value }))
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs font-bold bg-white border border-slate-200 rounded-xl"
+                        placeholder="%0"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-blue-800 mb-1">Komisyon Oranı (%)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={loanFormData.commission_rate}
+                        onChange={(e) =>
+                          setLoanFormData((prev: any) => ({ ...prev, commission_rate: e.target.value }))
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs font-bold bg-white border border-slate-200 rounded-xl"
+                        placeholder="%1.5"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-blue-800 mb-1">Komisyon Tutarı (₺)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={loanFormData.commission_amount}
+                        onChange={(e) =>
+                          setLoanFormData((prev: any) => ({ ...prev, commission_amount: e.target.value }))
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs font-bold bg-white border border-slate-200 rounded-xl"
+                        placeholder="Sabit tutar"
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
+
+              {/* DÖNEMSEL / PARÇALI ORAN TABLOSU */}
+              {loanFormData.loan_structure === "periodic" && (
+                <div className="p-3 bg-purple-50/60 border border-purple-200 rounded-2xl space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-[11px] font-bold text-purple-900 uppercase tracking-wider block">
+                        Dönemsel Oranlar & 3 Aylık Komisyon Tablosu
+                      </span>
+                      <p className="text-[10px] text-purple-700">
+                        Ticari kredilerde her 3 ayda bir faiz + komisyon tahsil edilir. Farklı dönem oranları girilebilir.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleAddPeriod}
+                      className="px-2.5 py-1 bg-purple-600 hover:bg-purple-700 text-white font-bold text-[11px] rounded-lg shadow-2xs transition"
+                    >
+                      + Dönem Ekle
+                    </button>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs bg-white rounded-xl border border-purple-200 overflow-hidden">
+                      <thead className="bg-purple-100/70 text-purple-900 font-bold text-[10px] uppercase">
+                        <tr>
+                          <th className="py-2 px-2 text-center">Başlangıç Ayı</th>
+                          <th className="py-2 px-2 text-center">Bitiş Ayı</th>
+                          <th className="py-2 px-2 text-center">Yıllık Faiz (%)</th>
+                          <th className="py-2 px-2 text-center">3 Aylık Komisyon (%)</th>
+                          <th className="py-2 px-2 text-center">Komisyon (₺)</th>
+                          <th className="py-2 px-2 text-center">Sil</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-purple-100">
+                        {(loanFormData.periods || []).map((period: any, idx: number) => (
+                          <tr key={idx} className="hover:bg-purple-50/40">
+                            <td className="py-1.5 px-2 text-center">
+                              <input
+                                type="number"
+                                min="1"
+                                max={loanFormData.total_installments}
+                                value={period.start_month}
+                                onChange={(e) => handleUpdatePeriod(idx, "start_month", Number(e.target.value))}
+                                className="w-16 px-2 py-1 text-xs text-center border border-slate-200 rounded-lg font-bold"
+                              />
+                            </td>
+                            <td className="py-1.5 px-2 text-center">
+                              <input
+                                type="number"
+                                min="1"
+                                max={loanFormData.total_installments}
+                                value={period.end_month}
+                                onChange={(e) => handleUpdatePeriod(idx, "end_month", Number(e.target.value))}
+                                className="w-16 px-2 py-1 text-xs text-center border border-slate-200 rounded-lg font-bold"
+                              />
+                            </td>
+                            <td className="py-1.5 px-2 text-center">
+                              <input
+                                type="number"
+                                step="0.1"
+                                value={period.interest_rate}
+                                onChange={(e) => handleUpdatePeriod(idx, "interest_rate", Number(e.target.value))}
+                                className="w-20 px-2 py-1 text-xs text-center border border-purple-200 rounded-lg font-bold text-purple-800"
+                                placeholder="%52"
+                              />
+                            </td>
+                            <td className="py-1.5 px-2 text-center">
+                              <input
+                                type="number"
+                                step="0.1"
+                                value={period.commission_rate}
+                                onChange={(e) => handleUpdatePeriod(idx, "commission_rate", Number(e.target.value))}
+                                className="w-20 px-2 py-1 text-xs text-center border border-blue-200 rounded-lg font-bold text-blue-800"
+                                placeholder="%1.5"
+                              />
+                            </td>
+                            <td className="py-1.5 px-2 text-center">
+                              <input
+                                type="number"
+                                step="1"
+                                value={period.commission_amount || ""}
+                                onChange={(e) => handleUpdatePeriod(idx, "commission_amount", Number(e.target.value))}
+                                className="w-24 px-2 py-1 text-xs text-center border border-slate-200 rounded-lg font-mono text-[11px]"
+                                placeholder="₺ Sabit"
+                              />
+                            </td>
+                            <td className="py-1.5 px-2 text-center">
+                              <button
+                                type="button"
+                                onClick={() => handleRemovePeriod(idx)}
+                                className="text-rose-500 hover:text-rose-700 p-1"
+                                title="Dönemi Sil"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Notlar</label>

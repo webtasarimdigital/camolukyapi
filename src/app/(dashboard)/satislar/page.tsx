@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 import { formatCurrency } from "@/lib/formatters";
 import { redirect } from "next/navigation";
-import { ShoppingCart, Plus, ArrowRight, PenLine } from "lucide-react";
+import { ShoppingCart, Plus, ArrowRight, PenLine, User } from "lucide-react";
 import { DeleteSaleButton } from "./DeleteSaleButton";
 import { ExportSalesButton } from "./ExportSalesButton";
 import { InteractiveTable } from "@/components/ui/InteractiveTable";
@@ -71,19 +71,20 @@ export default async function SalesPage() {
               <th className="text-left px-4 py-3">Satış No</th>
               <th className="text-left px-4 py-3">Tarih</th>
               <th className="text-left px-4 py-3">Müşteri</th>
-              <th className="text-left px-4 py-3">Temsilci</th>
+              <th className="text-left px-4 py-3">İşlemi Yapan</th>
               <th className="text-right px-4 py-3">Genel Toplam</th>
               <th className="text-right px-4 py-3">Tahsil Edilen</th>
               <th className="text-right px-4 py-3">Kalan Alacak</th>
               <th className="text-center px-4 py-3">Statü</th>
               <th className="text-center px-4 py-3">Ödeme</th>
+              <th className="text-center px-4 py-3">Ödeme Vadesi</th>
               <th className="text-right px-4 py-3">İşlem</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
             {(!sales || sales.length === 0) ? (
               <tr>
-                <td colSpan={10} className="text-center py-10 text-text-muted">
+                <td colSpan={11} className="text-center py-10 text-text-muted">
                   Henüz kaydedilmiş bir satış bulunmuyor.
                   <div className="mt-2">
                     <Link href="/satis/yeni" className="text-brand-navy font-bold hover:underline">
@@ -98,7 +99,12 @@ export default async function SalesPage() {
                 const totalAmount = sale.grand_total ?? sale.total_amount ?? 0;
                 const paidAmount = sale.paid_amount ?? 0;
                 const remaining = sale.remaining_amount ?? Math.max(0, totalAmount - paidAmount);
-                const creatorName = salesProfileMap.get(sale.created_by) || "Yetkili";
+                const creatorFromNotes = sale.notes?.match(/\[İşlem Yapan:\s*([^\]]+)\]/)?.[1];
+                const creatorName =
+                  (sale.created_by && salesProfileMap.get(sale.created_by)) ||
+                  creatorFromNotes ||
+                  (sale.sales_rep_id && salesProfileMap.get(sale.sales_rep_id)) ||
+                  "Yetkili";
 
                 return (
                   <tr key={sale.id} className="hover:bg-surface/50 transition">
@@ -111,8 +117,9 @@ export default async function SalesPage() {
                     <td className="px-4 py-3 font-medium text-text">
                       {customerName}
                     </td>
-                    <td className="px-4 py-3 text-text-muted text-[11px]">
-                      <span className="inline-flex items-center px-2 py-0.5 rounded bg-gray-100 font-medium text-gray-700">
+                    <td className="px-4 py-3 text-text-muted text-[11px] whitespace-nowrap">
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100 font-semibold text-slate-800 border border-slate-200">
+                        <User size={12} className="text-brand-navy" />
                         {creatorName}
                       </span>
                     </td>
@@ -146,6 +153,69 @@ export default async function SalesPage() {
                       }`}>
                         {sale.payment_status === 'paid' ? 'Ödendi' : sale.payment_status === 'partial' ? 'Kısmi' : 'Ödenmedi'}
                       </span>
+                    </td>
+                    <td className="px-4 py-3 text-center whitespace-nowrap">
+                      {sale.due_date ? (
+                        (() => {
+                          const today = new Date().toISOString().split("T")[0];
+                          const isPaid = sale.payment_status === "paid" || remaining <= 0;
+                          const isOverdue = !isPaid && sale.due_date < today;
+                          const isToday = !isPaid && sale.due_date === today;
+
+                          const diffTime = new Date(sale.due_date).getTime() - new Date(today).getTime();
+                          const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+                          if (isPaid) {
+                            return (
+                              <div className="inline-flex flex-col items-center">
+                                <span className="font-mono text-[11px] text-text-muted">
+                                  {new Date(sale.due_date).toLocaleDateString("tr-TR")}
+                                </span>
+                                <span className="text-[10px] text-emerald-600 font-semibold">Ödendi</span>
+                              </div>
+                            );
+                          }
+
+                          if (isOverdue) {
+                            return (
+                              <div className="inline-flex flex-col items-center">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200">
+                                  ⚠️ {new Date(sale.due_date).toLocaleDateString("tr-TR")}
+                                </span>
+                                <span className="text-[9.5px] text-rose-600 font-bold mt-0.5">
+                                  {Math.abs(diffDays)} gün geçti!
+                                </span>
+                              </div>
+                            );
+                          }
+
+                          if (isToday) {
+                            return (
+                              <div className="inline-flex flex-col items-center">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 animate-pulse">
+                                  🔔 Bugün Son Gün
+                                </span>
+                                <span className="text-[9.5px] text-amber-700 font-bold mt-0.5">
+                                  {new Date(sale.due_date).toLocaleDateString("tr-TR")}
+                                </span>
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div className="inline-flex flex-col items-center">
+                              <span className="font-mono text-[11px] font-semibold text-text">
+                                {new Date(sale.due_date).toLocaleDateString("tr-TR")}
+                              </span>
+                              <span className="text-[10px] text-slate-500 font-medium">
+                                {diffDays} gün kaldı
+                              </span>
+                            </div>
+                          );
+                        })()
+                      ) : (
+                        <span className="text-text-muted text-[11px] italic">Peşin / -</span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-1.5">

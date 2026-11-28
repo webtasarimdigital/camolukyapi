@@ -57,6 +57,7 @@ export default async function SaleDetailPage({
   const items = sale.items || [];
 
   let saleCreatorName = "Yetkili";
+  const creatorFromNotes = sale.notes?.match(/\[İşlem Yapan:\s*([^\]]+)\]/)?.[1];
   if (sale.created_by) {
     const { data: scp } = await supabase
       .from("profiles")
@@ -65,6 +66,9 @@ export default async function SaleDetailPage({
       .single();
     const profileData = scp as { full_name: string | null } | null;
     if (profileData?.full_name) saleCreatorName = profileData.full_name;
+  }
+  if (saleCreatorName === "Yetkili" && creatorFromNotes) {
+    saleCreatorName = creatorFromNotes;
   }
 
   // Fetch payments for this sale
@@ -123,8 +127,13 @@ export default async function SaleDetailPage({
               {currentPayment.label}
             </span>
           </div>
-          <p className="text-xs text-text-muted mt-1">
-            Temsilci: <strong className="text-text">{saleCreatorName || "Yetkili"}</strong> • Satış Tarihi: {new Date(sale.sale_date || sale.created_at).toLocaleDateString("tr-TR")}
+          <p className="text-xs text-text-muted mt-1 flex items-center gap-1.5">
+            <span>İşlemi Yapan / Temsilci:</span>
+            <strong className="text-brand-navy font-bold inline-flex items-center gap-1 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+              <User size={12} />
+              {saleCreatorName}
+            </strong>
+            <span>• Satış Tarihi: {new Date(sale.sale_date || sale.created_at).toLocaleDateString("tr-TR")}</span>
           </p>
         </div>
 
@@ -139,7 +148,7 @@ export default async function SaleDetailPage({
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-5 rounded-2xl border border-border shadow-xs">
           <span className="text-xs font-semibold text-text-muted block mb-1">Genel Toplam (KDV Dahil)</span>
           <span className="text-2xl font-black text-text tabular-nums">{formatCurrency(sale.grand_total)}</span>
@@ -153,6 +162,50 @@ export default async function SaleDetailPage({
         <div className="bg-white p-5 rounded-2xl border border-border shadow-xs">
           <span className="text-xs font-semibold text-rose-600 block mb-1">Kalan Alacak / Bakiye</span>
           <span className="text-2xl font-black text-rose-700 tabular-nums">{formatCurrency(sale.remaining_amount || 0)}</span>
+        </div>
+
+        <div className="bg-white p-5 rounded-2xl border border-border shadow-xs">
+          <span className="text-xs font-semibold text-text-muted block mb-1">Ödeme Vadesi</span>
+          {sale.due_date ? (
+            (() => {
+              const today = new Date().toISOString().split("T")[0];
+              const isPaid = sale.payment_status === "paid" || (sale.remaining_amount || 0) <= 0;
+              const isOverdue = !isPaid && sale.due_date < today;
+              const isToday = !isPaid && sale.due_date === today;
+              const diffTime = new Date(sale.due_date).getTime() - new Date(today).getTime();
+              const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+              return (
+                <div>
+                  <span className="text-xl font-black text-text font-mono block">
+                    {new Date(sale.due_date).toLocaleDateString("tr-TR")}
+                  </span>
+                  <span className={`inline-flex items-center gap-1 mt-1 text-[11px] font-bold px-2 py-0.5 rounded-md ${
+                    isPaid 
+                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200" 
+                      : isOverdue 
+                      ? "bg-rose-50 text-rose-700 border border-rose-200" 
+                      : isToday 
+                      ? "bg-amber-50 text-amber-700 border border-amber-200 animate-pulse" 
+                      : "bg-blue-50 text-blue-700 border border-blue-200"
+                  }`}>
+                    {isPaid 
+                      ? "✓ Tahsil Edildi" 
+                      : isOverdue 
+                      ? `⚠️ ${Math.abs(diffDays)} Gün Gecikti` 
+                      : isToday 
+                      ? "🔔 Bugün Vade Günü" 
+                      : `⏳ ${diffDays} Gün Kaldı`}
+                  </span>
+                </div>
+              );
+            })()
+          ) : (
+            <div>
+              <span className="text-lg font-bold text-text-muted">Peşin / Vadesiz</span>
+              <span className="text-xs text-text-muted block mt-1">Vade tarihi girilmemiş</span>
+            </div>
+          )}
         </div>
       </div>
 

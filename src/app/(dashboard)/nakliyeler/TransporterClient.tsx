@@ -9,7 +9,7 @@ import {
   actionDeleteTransporter,
   actionDeleteAllTransporters,
 } from "@/lib/data/actions";
-import { formatCurrency } from "@/lib/formatters";
+import { formatCurrency, formatDate } from "@/lib/formatters";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import {
@@ -26,6 +26,10 @@ import {
   User,
   FileSpreadsheet,
   FileText,
+  FileImage,
+  ExternalLink,
+  ChevronLeft,
+  ChevronRight,
   Upload,
   Download,
   Calendar,
@@ -44,6 +48,26 @@ interface Props {
 
 type VadeFilterType = "all" | "due" | "pending" | "paid";
 
+function getDocTypeInfo(doc: { name?: string; url: string; type?: string }) {
+  const urlLower = (doc.url || "").toLowerCase();
+  const nameLower = (doc.name || "").toLowerCase();
+  const explicitType = (doc.type || "").toLowerCase();
+
+  const isPdf =
+    explicitType.includes("pdf") ||
+    urlLower.startsWith("data:application/pdf") ||
+    urlLower.includes(".pdf") ||
+    nameLower.endsWith(".pdf");
+
+  const isImage =
+    explicitType.includes("image") ||
+    urlLower.startsWith("data:image/") ||
+    /\.(jpg|jpeg|png|webp|gif|bmp|svg)($|\?)/i.test(urlLower) ||
+    /\.(jpg|jpeg|png|webp|gif|bmp|svg)$/i.test(nameLower);
+
+  return { isPdf, isImage };
+}
+
 export function TransporterClient({ initialItems, userName }: Props) {
   const [items, setItems] = useState<Transporter[]>(initialItems);
   const [search, setSearch] = useState("");
@@ -55,6 +79,7 @@ export function TransporterClient({ initialItems, userName }: Props) {
   const [copiedIban, setCopiedIban] = useState<string | null>(null);
   const [modalDocs, setModalDocs] = useState<Array<{ name: string; url: string; type: string }>>([]);
   const [viewingDocs, setViewingDocs] = useState<{ title: string; docs: Array<{ name: string; url: string; type: string }> } | null>(null);
+  const [activeDocIdx, setActiveDocIdx] = useState(0);
 
   // Excel İçe Aktarım State
   const [isExcelModalOpen, setIsExcelModalOpen] = useState(false);
@@ -200,6 +225,9 @@ export function TransporterClient({ initialItems, userName }: Props) {
 
   async function handleToggleStatus(item: Transporter) {
     const newStatus = item.status === "Ödendi" ? "Ödenmedi" : "Ödendi";
+    const todayDateStr = new Date().toISOString().split("T")[0];
+    const newPaidDate = newStatus === "Ödendi" ? (item.paid_date || todayDateStr) : "";
+
     startTransition(async () => {
       const formData = new FormData();
       formData.set("id", item.id);
@@ -208,6 +236,7 @@ export function TransporterClient({ initialItems, userName }: Props) {
       formData.set("amount", String(item.amount));
       formData.set("iban", item.iban);
       formData.set("status", newStatus);
+      formData.set("paid_date", newPaidDate);
       formData.set("notes", item.notes || "");
       formData.set("invoice_no", item.invoice_no || "");
       formData.set("documents", JSON.stringify(item.documents || []));
@@ -217,7 +246,11 @@ export function TransporterClient({ initialItems, userName }: Props) {
         setItems((prev) =>
           prev.map((i) => (i.id === item.id ? res.transporter! : i))
         );
-        toast.success(`Nakliyeci ödemesi "${newStatus}" olarak işaretlendi!`);
+        toast.success(
+          `Nakliyeci ödemesi "${newStatus}" olarak işaretlendi! ${
+            newStatus === "Ödendi" ? `(Ödeme: ${formatDate(newPaidDate)})` : ""
+          }`
+        );
       }
     });
   }
@@ -680,7 +713,7 @@ export function TransporterClient({ initialItems, userName }: Props) {
       <div className="bg-white rounded-2xl border border-border shadow-xs overflow-hidden">
         {/* MASAÜSTÜ TABLO */}
         <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-left text-xs min-w-[950px]">
+          <table className="w-full text-left text-xs min-w-[1000px]">
             <thead className="bg-surface border-b border-border text-text-muted uppercase font-semibold">
               <tr>
                 <th className="py-3 px-4">Nakliyeci Firma / Şoför</th>
@@ -689,6 +722,7 @@ export function TransporterClient({ initialItems, userName }: Props) {
                 <th className="py-3 px-4">Banka IBAN</th>
                 <th className="py-3 px-4">Fatura No</th>
                 <th className="py-3 px-4">12 Günlük Son Ödeme Vadesi</th>
+                <th className="py-3 px-4 text-center">Ödeme Tarihi</th>
                 <th className="py-3 px-4 text-center">Belge / Fatura</th>
                 <th className="py-3 px-4">Not / Güzergah</th>
                 <th className="py-3 px-4 text-center">Durum</th>
@@ -698,7 +732,7 @@ export function TransporterClient({ initialItems, userName }: Props) {
             <tbody className="divide-y divide-border">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-text-muted">
+                  <td colSpan={11} className="py-12 text-center text-text-muted">
                     Kayıtlı nakliye ödemesi bulunamadı.
                   </td>
                 </tr>
@@ -719,6 +753,10 @@ export function TransporterClient({ initialItems, userName }: Props) {
                         <div className="flex items-center gap-1.5">
                           <Truck size={14} className="text-brand-navy flex-shrink-0" />
                           <span>{item.transporter_name}</span>
+                        </div>
+                        <div className="text-[10px] text-text-muted font-normal flex items-center gap-1 mt-0.5">
+                          <User size={10} className="text-brand-navy shrink-0" />
+                          <span>Kayıt: {item.created_by_name || "Admin"}</span>
                         </div>
                       </td>
                       <td className="py-3 px-4 text-text-muted whitespace-nowrap">{item.transport_date}</td>
@@ -760,6 +798,16 @@ export function TransporterClient({ initialItems, userName }: Props) {
                           )}
                         </div>
                       </td>
+                      <td className="py-3 px-4 text-center whitespace-nowrap text-xs">
+                        {item.status === "Ödendi" ? (
+                          <span className="inline-flex items-center gap-1 font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                            <CheckCircle2 size={12} className="text-emerald-600" />
+                            {item.paid_date ? formatDate(item.paid_date) : "Ödendi"}
+                          </span>
+                        ) : (
+                          <span className="text-text-muted/60 font-mono">—</span>
+                        )}
+                      </td>
                       <td className="py-3 px-4 text-center">
                         {hasDoc ? (
                           <button
@@ -772,6 +820,7 @@ export function TransporterClient({ initialItems, userName }: Props) {
                                 title: `${item.transporter_name} - Nakliye Belgeleri`,
                                 docs: list,
                               });
+                              setActiveDocIdx(0);
                             }}
                             className="inline-flex items-center gap-1 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 px-2 py-0.5 rounded text-[11px] font-bold transition"
                             title="PDF / Belgeyi İncele"
@@ -877,13 +926,21 @@ export function TransporterClient({ initialItems, userName }: Props) {
                             title: `${item.transporter_name} - Nakliye Belgeleri`,
                             docs: list,
                           });
+                          setActiveDocIdx(0);
                         }}
-                        className="inline-flex items-center gap-1 bg-blue-50 text-blue-700 px-2 py-0.5 rounded text-[11px] font-bold border border-blue-200"
+                        className="inline-flex items-center gap-1 bg-blue-50 text-blue-700 px-2 py-0.5 rounded text-[11px] font-bold border border-blue-200 cursor-pointer"
                       >
                         <FileText size={11} /> {docs.length > 0 ? `${docs.length} Belge` : "PDF Gör"}
                       </button>
                     )}
                   </div>
+
+                  {item.status === "Ödendi" && item.paid_date && (
+                    <div className="flex items-center gap-1.5 text-xs text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200 font-semibold">
+                      <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
+                      <span>Fiili Ödeme: <strong>{formatDate(item.paid_date)}</strong></span>
+                    </div>
+                  )}
 
                   {item.iban && (
                     <div className="flex items-center justify-between bg-surface/70 px-2.5 py-1 rounded-lg border border-border">
@@ -900,6 +957,11 @@ export function TransporterClient({ initialItems, userName }: Props) {
                       </button>
                     </div>
                   )}
+
+                  <div className="flex items-center justify-between text-[11px] text-text-muted px-0.5">
+                    <span>Taşıma: <strong className="text-text">{item.transport_date}</strong></span>
+                    <span>İşlemi Yapan: <strong className="text-brand-navy font-semibold">{item.created_by_name || "Admin"}</strong></span>
+                  </div>
 
                   <div className="flex items-center justify-between pt-1">
                     <button
@@ -1071,16 +1133,29 @@ export function TransporterClient({ initialItems, userName }: Props) {
                 )}
               </div>
 
-              <div>
-                <label className="block font-semibold text-text mb-1">Ödeme Statüsü</label>
-                <select
-                  name="status"
-                  defaultValue={editingItem?.status || "Ödenmedi"}
-                  className="w-full border border-border rounded-lg px-3 py-2 bg-surface outline-none focus:bg-white font-bold"
-                >
-                  <option value="Ödenmedi">Ödenmedi (12 Gün Vadesi İşlesin)</option>
-                  <option value="Ödendi">Ödendi (Tamamlandı)</option>
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-text mb-1">Ödeme Statüsü</label>
+                  <select
+                    name="status"
+                    defaultValue={editingItem?.status || "Ödenmedi"}
+                    className="w-full border border-border rounded-lg px-3 py-2 bg-surface outline-none focus:bg-white font-bold"
+                  >
+                    <option value="Ödenmedi">Ödenmedi (12 Gün Vadesi İşlesin)</option>
+                    <option value="Ödendi">Ödendi (Tamamlandı)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-text mb-1">
+                    Fiili Ödeme Tarihi <span className="text-[11px] font-normal text-text-muted">(Ödendi ise)</span>
+                  </label>
+                  <input
+                    type="date"
+                    name="paid_date"
+                    defaultValue={editingItem?.paid_date || ""}
+                    className="w-full border border-border rounded-lg px-3 py-2 bg-surface outline-none focus:bg-white text-sm"
+                  />
+                </div>
               </div>
 
               <div>
@@ -1213,63 +1288,193 @@ export function TransporterClient({ initialItems, userName }: Props) {
         </div>
       )}
 
-      {/* BELGE / PDF GÖRÜNTÜLEYİCİ MODALI (Madde 19) */}
+      {/* ÇOKLU BELGE & PDF GÖRÜNTÜLEYİCİ MODALI (Madde 19 - Canlı Önizleme + İsimler) */}
       {viewingDocs && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-3xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <h3 className="font-bold text-base text-text flex items-center gap-2">
-                <FileText className="text-brand-navy" size={20} />
-                {viewingDocs.title}
-              </h3>
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl max-w-5xl w-full flex flex-col shadow-2xl border border-slate-700/20 max-h-[92vh] overflow-hidden">
+            {/* Modal Başlığı */}
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-border bg-slate-50/80">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-brand-navy/10 flex items-center justify-center text-brand-navy shrink-0">
+                  <FileText size={18} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-bold text-sm sm:text-base text-text truncate">
+                    {viewingDocs.title}
+                  </h3>
+                  <p className="text-[11px] text-text-muted truncate">
+                    Toplam {viewingDocs.docs.length} Belge • İndirmeden Canlı Önizleme
+                  </p>
+                </div>
+              </div>
               <button
                 onClick={() => setViewingDocs(null)}
-                className="text-text-muted hover:text-text font-bold text-lg"
+                className="w-8 h-8 rounded-lg hover:bg-slate-200/80 flex items-center justify-center text-text-muted hover:text-text font-bold transition cursor-pointer"
+                title="Kapat"
               >
-                ✕
+                <X size={18} />
               </button>
             </div>
 
-            <div className="space-y-4">
-              {viewingDocs.docs.map((doc, idx) => (
-                <div key={idx} className="border border-border rounded-xl p-3 bg-surface/50 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-xs text-text flex items-center gap-1.5">
-                      <Paperclip size={14} className="text-brand-navy" />
-                      {doc.name || `Belge ${idx + 1}`}
-                    </span>
-                    <a
-                      href={doc.url}
-                      download={doc.name || `nakliye-belge-${idx + 1}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 bg-brand-navy text-white px-3 py-1 rounded-lg text-xs font-bold hover:bg-brand-navy/90 transition shadow-2xs"
+            {/* Belge Sekmeleri / İsim Listesi (Birden fazla belge varsa yatay sekme) */}
+            {viewingDocs.docs.length > 1 && (
+              <div className="flex items-center gap-2 px-5 py-2.5 bg-slate-100/80 border-b border-border overflow-x-auto no-scrollbar">
+                {viewingDocs.docs.map((doc, idx) => {
+                  const info = getDocTypeInfo(doc);
+                  const isActive = idx === activeDocIdx;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setActiveDocIdx(idx)}
+                      className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer shrink-0 border ${
+                        isActive
+                          ? "bg-brand-navy text-white border-brand-navy shadow-xs"
+                          : "bg-white text-slate-700 border-border hover:bg-slate-50"
+                      }`}
                     >
-                      <Download size={12} /> İndir / Aç
-                    </a>
+                      {info.isPdf ? (
+                        <FileText size={13} className={isActive ? "text-rose-300" : "text-rose-600"} />
+                      ) : info.isImage ? (
+                        <FileImage size={13} className={isActive ? "text-sky-300" : "text-sky-600"} />
+                      ) : (
+                        <Paperclip size={13} className={isActive ? "text-slate-300" : "text-slate-600"} />
+                      )}
+                      <span className="truncate max-w-[180px] sm:max-w-[240px]">
+                        {doc.name || `Belge ${idx + 1}`}
+                      </span>
+                      <span
+                        className={`text-[9px] uppercase px-1.5 py-0.2 rounded font-mono font-bold ${
+                          isActive
+                            ? "bg-white/20 text-white"
+                            : "bg-slate-100 text-slate-500"
+                        }`}
+                      >
+                        {info.isPdf ? "PDF" : info.isImage ? "GÖRSEL" : "DOSYA"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Aktif Belge Detay Barı & Canlı Önizleme */}
+            {(() => {
+              const currentDoc = viewingDocs.docs[activeDocIdx] || viewingDocs.docs[0];
+              if (!currentDoc) {
+                return (
+                  <div className="p-8 text-center text-text-muted text-sm">
+                    Görüntülenecek belge bulunamadı.
+                  </div>
+                );
+              }
+              const info = getDocTypeInfo(currentDoc);
+
+              return (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 bg-white border-b border-border/80">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-xs font-black text-brand-navy bg-brand-navy/5 border border-brand-navy/15 px-2 py-0.5 rounded">
+                        Belge {activeDocIdx + 1} / {viewingDocs.docs.length}
+                      </span>
+                      <span className="font-bold text-xs sm:text-sm text-text truncate max-w-[280px] sm:max-w-md">
+                        {currentDoc.name || `Belge ${activeDocIdx + 1}`}
+                      </span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                        {info.isPdf ? "📄 PDF Dokümanı" : info.isImage ? "🖼️ Görsel / Dekont" : "📎 Dosya"}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={currentDoc.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface hover:bg-slate-200/70 border border-border text-slate-700 text-xs font-bold transition"
+                      >
+                        <ExternalLink size={13} />
+                        Yeni Sekmede Aç
+                      </a>
+                      <a
+                        href={currentDoc.url}
+                        download={currentDoc.name || `nakliye-belge-${activeDocIdx + 1}`}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-navy text-white text-xs font-bold hover:bg-brand-navy/90 transition shadow-2xs"
+                      >
+                        <Download size={13} />
+                        İndir
+                      </a>
+                    </div>
                   </div>
 
-                  {doc.url.startsWith("data:image/") ? (
-                    <img src={doc.url} alt={doc.name} className="max-h-96 rounded-lg mx-auto object-contain" />
-                  ) : doc.url.startsWith("data:application/pdf") ? (
-                    <iframe src={doc.url} className="w-full h-96 rounded-lg border border-border" />
-                  ) : (
-                    <div className="p-4 text-center bg-white rounded-lg border border-border text-xs text-text-muted">
-                      Belge önizlemesi için yukarıdaki "İndir / Aç" butonuna tıklayabilirsiniz.
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
+                  {/* Ana Önizleme Ekranı */}
+                  <div className="flex-1 p-4 bg-slate-900/5 overflow-auto flex items-center justify-center min-h-[420px] max-h-[64vh]">
+                    {info.isPdf ? (
+                      <iframe
+                        src={currentDoc.url}
+                        title={currentDoc.name || "PDF Dokümanı"}
+                        className="w-full h-full min-h-[500px] rounded-xl border border-border shadow-inner bg-white"
+                      />
+                    ) : info.isImage ? (
+                      <div className="w-full h-full flex items-center justify-center p-2">
+                        <img
+                          src={currentDoc.url}
+                          alt={currentDoc.name || "Belge Görseli"}
+                          className="max-h-[58vh] max-w-full object-contain rounded-xl shadow-lg border border-border/60 bg-white"
+                        />
+                      </div>
+                    ) : (
+                      <div className="text-center p-8 bg-white rounded-2xl border border-border shadow-xs max-w-md">
+                        <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto mb-3">
+                          <Paperclip size={28} />
+                        </div>
+                        <h4 className="font-bold text-sm text-text mb-1">Önizleme Desteklenmiyor</h4>
+                        <p className="text-xs text-text-muted mb-4">
+                          Bu dosya türü tarayıcıda canlı gösterilemiyor. Dosyayı doğrudan incelemek için yukarıdaki butonlardan yeni sekmede açabilir veya indirebilirsiniz.
+                        </p>
+                        <a
+                          href={currentDoc.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-2 bg-brand-navy text-white px-4 py-2 rounded-xl text-xs font-bold"
+                        >
+                          <ExternalLink size={14} /> Dosyayı Aç
+                        </a>
+                      </div>
+                    )}
+                  </div>
 
-            <div className="flex justify-end pt-2 border-t border-border">
-              <button
-                onClick={() => setViewingDocs(null)}
-                className="bg-brand-navy text-white px-4 py-2 rounded-xl text-xs font-bold"
-              >
-                Kapat
-              </button>
-            </div>
+                  {/* Alt Kontrol & Gezinme Çubuğu */}
+                  <div className="flex items-center justify-between px-5 py-3 border-t border-border bg-slate-50/80">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={activeDocIdx === 0}
+                        onClick={() => setActiveDocIdx((p) => Math.max(0, p - 1))}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-white text-slate-700 text-xs font-bold hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                      >
+                        <ChevronLeft size={14} /> Önceki Belge
+                      </button>
+                      <button
+                        type="button"
+                        disabled={activeDocIdx >= viewingDocs.docs.length - 1}
+                        onClick={() => setActiveDocIdx((p) => Math.min(viewingDocs.docs.length - 1, p + 1))}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-white text-slate-700 text-xs font-bold hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                      >
+                        Sonraki Belge <ChevronRight size={14} />
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setViewingDocs(null)}
+                      className="bg-brand-navy text-white px-5 py-2 rounded-xl text-xs font-bold hover:bg-brand-navy/90 transition shadow-xs cursor-pointer"
+                    >
+                      Pencereyi Kapat
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}

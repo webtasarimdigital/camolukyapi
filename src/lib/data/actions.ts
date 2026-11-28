@@ -28,6 +28,7 @@ import {
   getEmployeeTransactions,
   saveEmployeeTransaction,
   deleteEmployeeTransaction,
+  updateEmployeeTransaction,
   getRents,
   saveRent,
   deleteRent,
@@ -313,13 +314,14 @@ export async function actionSaveTransporter(formData: FormData) {
       }
     }
 
-    // Auto 12 days if due_date not given
     let due_date = (formData.get("due_date") as string);
     if (!due_date || due_date === transport_date) {
       const d = new Date(transport_date);
       d.setDate(d.getDate() + 12);
       due_date = d.toISOString().split("T")[0];
     }
+
+    const paid_date = (formData.get("paid_date") as string) || (status === "Ödendi" ? new Date().toISOString().split("T")[0] : null);
 
     const saved = await saveTransporter({
       id,
@@ -330,6 +332,7 @@ export async function actionSaveTransporter(formData: FormData) {
       status,
       notes,
       due_date,
+      paid_date,
       invoice_no,
       document_url,
       documents,
@@ -461,6 +464,7 @@ export async function actionSaveEmployee(formData: FormData) {
     const used_leave_days = parseFloat(formData.get("used_leave_days") as string) || 0;
     const remaining_leave_days = parseFloat(formData.get("remaining_leave_days") as string) || 14;
     const notes = (formData.get("notes") as string) || "";
+    const insurance_status = (formData.get("insurance_status") as "sigortali" | "sigortasiz") || undefined;
 
     const saved = await saveEmployee({
       id,
@@ -476,6 +480,7 @@ export async function actionSaveEmployee(formData: FormData) {
       used_leave_days,
       remaining_leave_days,
       notes,
+      insurance_status,
       created_by_name: userName,
     });
 
@@ -537,6 +542,7 @@ export async function actionSaveEmployeeTransaction(formData: FormData) {
     const amount = parseFloat(formData.get("amount") as string) || 0;
     const days = parseFloat(formData.get("days") as string) || 0;
     const description = (formData.get("description") as string) || "";
+    const payment_source = (formData.get("payment_source") as "resmi" | "gayriresmi") || undefined;
 
     if (!employee_id) throw new Error("Personel ID zorunludur.");
 
@@ -547,6 +553,7 @@ export async function actionSaveEmployeeTransaction(formData: FormData) {
       amount,
       days,
       description,
+      payment_source,
       created_by_name: userName,
     });
 
@@ -559,6 +566,42 @@ export async function actionSaveEmployeeTransaction(formData: FormData) {
   } catch (err: any) {
     console.error("actionSaveEmployeeTransaction error:", err);
     return { success: false, error: err?.message || "Hareket kaydedilemedi." };
+  }
+}
+
+export async function actionUpdateEmployeeTransaction(formData: FormData) {
+  try {
+    const role = await getCallerRole();
+    if (role !== "admin") {
+      return { success: false, error: "Yetkiniz bulunmuyor!" };
+    }
+    const id = (formData.get("id") as string) || "";
+    const employee_id = (formData.get("employee_id") as string) || "";
+    if (!id || !employee_id) throw new Error("Kayıt bilgisi eksik.");
+    const transaction_date = (formData.get("transaction_date") as string) || new Date().toISOString().split("T")[0];
+    const amountRaw = formData.get("amount");
+    const daysRaw = formData.get("days");
+    const description = (formData.get("description") as string) || "";
+    const payment_source = (formData.get("payment_source") as "resmi" | "gayriresmi") || undefined;
+
+    const saved = await updateEmployeeTransaction({
+      id,
+      employee_id,
+      transaction_date,
+      amount: amountRaw != null ? parseFloat(amountRaw as string) || 0 : undefined,
+      days: daysRaw != null ? parseFloat(daysRaw as string) || 0 : undefined,
+      description,
+      payment_source,
+    });
+
+    try {
+      revalidatePath("/personel");
+      revalidatePath("/finans");
+    } catch {}
+    return { success: true, transaction: saved };
+  } catch (err: any) {
+    console.error("actionUpdateEmployeeTransaction error:", err);
+    return { success: false, error: err?.message || "Hareket güncellenemedi." };
   }
 }
 

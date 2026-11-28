@@ -130,12 +130,14 @@ export async function saveDailyExpense(formData: {
   payment_method?: string;
   source_type?: string;
   notes?: string;
+  custom_fields?: any;
 }): Promise<{ success: boolean; data?: any; error?: string }> {
   try {
     const { companyId, userName } = await getCompanyIdAndUser();
     const service: any = await createServiceClient();
 
     const sourceType = formData.source_type || "manual";
+    const customFields = formData.custom_fields || {};
 
     if (formData.id) {
       const { data, error } = await service
@@ -149,6 +151,7 @@ export async function saveDailyExpense(formData: {
           payment_method: formData.payment_method || "Nakit",
           source_type: sourceType,
           notes: formData.notes || null,
+          custom_fields: customFields,
           updated_at: new Date().toISOString(),
         })
         .eq("id", formData.id)
@@ -172,6 +175,7 @@ export async function saveDailyExpense(formData: {
         payment_method: formData.payment_method || "Nakit",
         source_type: sourceType,
         notes: formData.notes || null,
+        custom_fields: customFields,
         created_by_name: userName,
       })
       .select()

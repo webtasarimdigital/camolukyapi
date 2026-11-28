@@ -26,7 +26,7 @@ export const ROLE_DEFINITIONS: Record<
   },
   satis: {
     label: "💼 Satış Temsilcisi",
-    description: "Teklif, Satış, Sevkiyat, Müşteriler ve Ürünler açık (Silme yetkisi yok)",
+    description: "Teklif, Satış, Ödeme & Vadeler, Sevkiyat, Müşteriler ve Ürünler açık (Silme yetkisi yok)",
     defaultName: "Satış Temsilcisi",
   },
   depo: {

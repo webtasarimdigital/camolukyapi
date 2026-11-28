@@ -38,6 +38,8 @@ import {
   Paintbrush,
   PackageCheck,
   Boxes,
+  AlertTriangle,
+  CalendarDays,
 } from "lucide-react";
 
 import { type UserRole } from "@/lib/auth/role-constants";
@@ -89,6 +91,13 @@ const navItems: NavItem[] = [
     allowedRoles: ["admin", "muhasebe1"],
   },
   {
+    href: "/takvim",
+    label: "Takvim",
+    icon: CalendarDays,
+    badge: "Gün Gün",
+    allowedRoles: ["admin", "muhasebe1", "satis", "depo", "sofor"],
+  },
+  {
     href: "/sevkiyat",
     label: "Sevkiyat & Yükleme",
     icon: Truck,
@@ -100,6 +109,13 @@ const navItems: NavItem[] = [
     label: "Depo Takip",
     icon: PackageCheck,
     badge: "Depo",
+    allowedRoles: ["admin", "muhasebe1", "satis", "depo"],
+  },
+  {
+    href: "/depo-takip?tab=kiriklar",
+    label: "Kırık Ürünler",
+    icon: AlertTriangle,
+    badge: "Zarar",
     allowedRoles: ["admin", "muhasebe1", "satis", "depo"],
   },
   {
@@ -187,7 +203,7 @@ const navItems: NavItem[] = [
     label: "Ödeme & Vadeler",
     icon: CalendarClock,
     badge: "Vade",
-    allowedRoles: ["admin", "muhasebe1"],
+    allowedRoles: ["admin", "muhasebe1", "satis"],
   },
   {
     href: "/nakliyeler",
@@ -231,18 +247,17 @@ const navItems: NavItem[] = [
         label: "Günlük & Genel Giderler",
         icon: Coins,
       },
+      {
+        href: "/personel",
+        label: "Personel & İzinler",
+        icon: UserCheck,
+      },
     ],
   },
   {
     href: "/ortak-cari",
     label: "Ortak Finans (Cari)",
     icon: Handshake,
-    allowedRoles: ["admin"],
-  },
-  {
-    href: "/personel",
-    label: "Personel & İzinler",
-    icon: UserCheck,
     allowedRoles: ["admin"],
   },
   {
@@ -280,7 +295,9 @@ export function Sidebar({ userRole = "admin", onCloseMobile }: SidebarProps) {
   const isTeklifPath = pathname.startsWith("/teklif");
   const isSatisPath = pathname.startsWith("/satis");
   const isFinansPath =
-    pathname.startsWith("/finans") || pathname.startsWith("/kiralar");
+    pathname.startsWith("/finans") ||
+    pathname.startsWith("/kiralar") ||
+    pathname.startsWith("/personel");
 
   const [openDropdowns, setOpenDropdowns] = useState<Record<string, boolean>>({
     teklif: isTeklifPath,
@@ -341,6 +358,21 @@ export function Sidebar({ userRole = "admin", onCloseMobile }: SidebarProps) {
   function isActive(href?: string) {
     if (!href) return false;
     if (href === "/dashboard") return pathname === "/dashboard";
+    if (href.includes("tab=kiriklar") || href === "/kiriklar") {
+      if (pathname === "/kiriklar") return true;
+      if (pathname.startsWith("/depo-takip")) {
+        if (typeof window !== "undefined" && window.location.search.includes("tab=kiriklar")) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (href === "/depo-takip") {
+      if (typeof window !== "undefined" && window.location.search.includes("tab=kiriklar")) {
+        return false;
+      }
+      return pathname.startsWith("/depo-takip");
+    }
     return pathname.startsWith(href);
   }
 
@@ -359,6 +391,7 @@ export function Sidebar({ userRole = "admin", onCloseMobile }: SidebarProps) {
         (pathname.startsWith("/satis/") && pathname !== "/satis/yeni")
       );
     }
+    if (href === "/finans") return pathname === "/finans";
     return pathname.startsWith(href);
   }
 

@@ -10,6 +10,7 @@ import { UploadedQuotesClient } from "./UploadedQuotesClient";
 import { TrashQuotesClient } from "./TrashQuotesClient";
 import { InteractiveTable } from "@/components/ui/InteractiveTable";
 import { WhatsAppQuoteModal } from "@/components/whatsapp/WhatsAppQuoteModal";
+import { QuoteMonthFilter } from "./QuoteMonthFilter";
 import {
   FileText,
   TrendingUp,
@@ -27,9 +28,21 @@ import {
 export default async function TekliflerPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; status?: string; tab?: string }>;
+  searchParams: Promise<{ q?: string; status?: string; tab?: string; ay?: string }>;
 }) {
-  const { q, status, tab } = await searchParams;
+  const { q, status, tab, ay } = await searchParams;
+  // Ay filtresi: varsayılan "Tüm Zamanlar" (eski teklifler de görünür)
+  const selectedMonth = ay && /^\d{4}-\d{2}$/.test(ay) ? ay : "all";
+
+  // Durum linkleri seçili ay/arama filtresini korusun
+  function buildHref(next: { status?: string }) {
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (next.status) params.set("status", next.status);
+    if (selectedMonth !== "all") params.set("ay", selectedMonth);
+    const qs = params.toString();
+    return qs ? `/teklifler?${qs}` : "/teklifler";
+  }
   const supabase = await createClient();
   const { data: userData } = await supabase.auth.getUser();
   if (!userData.user) redirect("/login");
@@ -51,7 +64,7 @@ export default async function TekliflerPage({
   // Tüm teklif istatistiklerini al (filtre uygulanmadan önceki gerçek oranlar için - bayi siparişleri hariç)
   const { data: allQuotesData } = await supabase
     .from("quotes")
-    .select("id, status, grand_total, total_amount, delivery_terms")
+    .select("id, status, grand_total, delivery_terms")
     .eq("company_id", profile.company_id)
     .or("delivery_terms.is.null,delivery_terms.neq.BAYI_SIPARISI")
     .is("deleted_at", null);
@@ -87,7 +100,16 @@ export default async function TekliflerPage({
     .or("delivery_terms.is.null,delivery_terms.neq.BAYI_SIPARISI")
     .is("deleted_at", null)
     .order("created_at", { ascending: false })
-    .limit(50);
+    .limit(5000);
+
+  if (selectedMonth !== "all") {
+    const [yy, mm] = selectedMonth.split("-").map(Number);
+    const next = mm === 12 ? `${yy + 1}-01` : `${yy}-${String(mm + 1).padStart(2, "0")}`;
+    // İstanbul saatine göre ay başı / sonu
+    query = query
+      .gte("created_at", `${selectedMonth}-01T00:00:00+03:00`)
+      .lt("created_at", `${next}-01T00:00:00+03:00`);
+  }
 
   if (q) {
     const cleanQ = q.trim().replace(/^TKF-/i, "");
@@ -314,9 +336,14 @@ export default async function TekliflerPage({
       <div className="bg-white p-4 rounded-2xl border border-border flex flex-wrap gap-3 items-center justify-between">
         <QuickQuoteSearch initialQuery={q} />
 
+        <QuoteMonthFilter selectedMonth={selectedMonth} />
+
         <div className="flex items-center gap-2">
+          <span className="text-[11px] font-semibold text-text-muted mr-1">
+            {(quotes || []).length} teklif listeleniyor
+          </span>
           <Link
-            href="/teklifler"
+            href={buildHref({})}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
               !status
                 ? "bg-brand-navy text-white"
@@ -326,7 +353,7 @@ export default async function TekliflerPage({
             Tümü ({totalQuotesCount})
           </Link>
           <Link
-            href="/teklifler?status=sent"
+            href={buildHref({ status: "sent" })}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
               status === "sent"
                 ? "bg-brand-navy text-white"
@@ -336,7 +363,7 @@ export default async function TekliflerPage({
             Müşteride
           </Link>
           <Link
-            href="/teklifler?status=converted_to_sale"
+            href={buildHref({ status: "converted_to_sale" })}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
               status === "converted_to_sale"
                 ? "bg-purple-600 text-white"

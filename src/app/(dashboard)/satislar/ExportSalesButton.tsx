@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { Download } from "lucide-react";
 import * as XLSX from "xlsx";
@@ -32,6 +32,7 @@ export function ExportSalesButton({ sales }: { sales: any[] }) {
         "Kalan Alacak (₺)": Number(remaining) || 0,
         "Statü": sale.status || "Tamamlandı",
         "Ödeme Durumu": sale.payment_status || (remaining === 0 ? "Ödendi" : paidAmount > 0 ? "Kısmi" : "Bekliyor"),
+        "Ödeme Vadesi": sale.due_date ? sale.due_date.substring(0, 10) : "-",
         "Açıklama / Notlar": sale.notes || "-",
       };
     });

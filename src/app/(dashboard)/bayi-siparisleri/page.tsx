@@ -12,6 +12,7 @@ import {
   Building2,
   XCircle,
   Ban,
+  User,
 } from "lucide-react";
 import { InteractiveTable } from "@/components/ui/InteractiveTable";
 import { DealerOrderRowActions } from "./DealerOrderRowActions";
@@ -46,10 +47,15 @@ export default async function AdminBayiSiparisleriPage({
 
   const service = await createServiceClient();
 
+  const { data: profilesData } = await service
+    .from("profiles")
+    .select("id, full_name");
+  const profileMap = new Map((profilesData || []).map((p: any) => [p.id, p.full_name]));
+
   // Fetch all dealer orders for stats
   const { data: allOrdersData } = await service
     .from("quotes")
-    .select("id, quote_code, status, subtotal, grand_total, created_at, customer_snapshot, delivery_terms, notes, converted_sale_id")
+    .select("id, quote_code, status, subtotal, grand_total, created_at, customer_snapshot, delivery_terms, notes, converted_sale_id, created_by")
     .eq("company_id", companyId)
     .eq("delivery_terms", "BAYI_SIPARISI")
     .is("deleted_at", null)
@@ -274,6 +280,7 @@ export default async function AdminBayiSiparisleriPage({
                 <tr>
                   <th className="py-3 px-4">Sipariş No</th>
                   <th className="py-3 px-4">Tali Bayi Bilgisi</th>
+                  <th className="py-3 px-4">İşlemi Yapan</th>
                   <th className="py-3 px-4">Sipariş Tarihi</th>
                   <th className="py-3 px-4 text-right">Tutar (KDV Dahil)</th>
                   <th className="py-3 px-4 text-center">Durum</th>
@@ -287,6 +294,13 @@ export default async function AdminBayiSiparisleriPage({
                     order.customer_snapshot?.company_name ||
                     "Tali Bayi";
                   const dealerPhone = order.customer_snapshot?.phone || "-";
+
+                  const creatorFromNotes = order.notes?.match(/\[(?:Hazırlayan|İşlem Yapan):\s*([^\]]+)\]/)?.[1];
+                  const creatorName =
+                    (order.created_by && profileMap.get(order.created_by)) ||
+                    creatorFromNotes ||
+                    order.customer_snapshot?.contact_name ||
+                    dealerName;
 
                   return (
                     <tr key={order.id} className="hover:bg-slate-50 transition">
@@ -305,6 +319,12 @@ export default async function AdminBayiSiparisleriPage({
                             </span>
                           </div>
                         </div>
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100 font-semibold text-slate-800 border border-slate-200">
+                          <User size={12} className="text-brand-navy" />
+                          {creatorName}
+                        </span>
                       </td>
                       <td className="py-3 px-4 text-slate-600">
                         {formatDate(order.created_at)}

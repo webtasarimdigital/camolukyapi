@@ -20,12 +20,17 @@ function isRouteAllowed(role: UserRole, pathname: string): boolean {
 
   // Şoför YALNIZCA /sevkiyat ve /otobil-gps sayfasına erişebilir (Depo Takip kapalı)
   if (role === "sofor") {
-    return pathname.startsWith("/sevkiyat") || pathname.startsWith("/otobil-gps");
+    return pathname.startsWith("/sevkiyat") || pathname.startsWith("/otobil-gps") || pathname.startsWith("/takvim");
   }
 
-  // Depocu: /depo-takip ve /sevkiyat sayfalarına tam erişebilir
+  // Depocu: /depo-takip, /kiriklar ve /sevkiyat sayfalarına tam erişebilir
   if (role === "depo") {
-    return pathname.startsWith("/depo-takip") || pathname.startsWith("/sevkiyat");
+    return (
+      pathname.startsWith("/depo-takip") ||
+      pathname.startsWith("/kiriklar") ||
+      pathname.startsWith("/sevkiyat") ||
+      pathname.startsWith("/takvim")
+    );
   }
 
   // Tali Bayi: Ürünler / Stok, Şirket Portalları ve Bayi Sipariş
@@ -39,20 +44,23 @@ function isRouteAllowed(role: UserRole, pathname: string): boolean {
     );
   }
 
-  // Satış Temsilcisi: Teklif, Satış, Sevkiyat, Depo Takip, Müşteriler, Ürünler, Bayi Siparişleri
+  // Satış Temsilcisi: Teklif, Satış, Sevkiyat, Depo Takip, Kırıklar, Müşteriler, Ürünler, Bayi Siparişleri
   if (role === "satis") {
     return (
       pathname.startsWith("/teklif") ||
       pathname.startsWith("/teklifler") ||
       pathname.startsWith("/satis") ||
       pathname.startsWith("/satislar") ||
+      pathname.startsWith("/odemeler") ||
       pathname.startsWith("/bayi-siparisleri") ||
       pathname.startsWith("/sevkiyat") ||
       pathname.startsWith("/depo-takip") ||
+      pathname.startsWith("/kiriklar") ||
       pathname.startsWith("/musteriler") ||
       pathname.startsWith("/urunler") ||
       pathname.startsWith("/stok") ||
-      pathname.startsWith("/arama")
+      pathname.startsWith("/arama") ||
+      pathname.startsWith("/takvim")
     );
   }
 
