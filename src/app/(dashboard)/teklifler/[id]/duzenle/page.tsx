@@ -35,14 +35,29 @@ export default async function EditQuotePage({
 
   const companyId = (profile as any)?.company_id || quote.company_id;
 
-  const { data: customersData } = await supabase
-    .from("customers")
-    .select("id, company_name, contact_name, phone, address, tax_office, tax_number, email, notes")
-    .eq("company_id", companyId)
-    .is("deleted_at", null)
-    .order("company_name", { ascending: true });
+  // Tüm aktif müşteriler (Supabase tek sorguda en fazla 1000 satır döndürür → sayfa sayfa çek).
+  // NOT: customers tablosunda "deleted_at" sütunu yok; eski sorgu bu yüzden boş dönüyordu ("Listeden Seç (0)").
+  const customers: any[] = [];
+  for (let from = 0; from < 20000; from += 1000) {
+    const { data: page, error } = await supabase
+      .from("customers")
+      .select("id, company_name, contact_name, phone, address, tax_office, tax_number, email, notes")
+      .eq("company_id", companyId)
+      .eq("is_active", true)
+      .order("company_name", { ascending: true })
+      .range(from, from + 999);
+    if (error) {
+      console.error("EditQuotePage customers error:", error);
+      break;
+    }
+    customers.push(...((page || []) as any[]));
+    if (!page || page.length < 1000) break;
+  }
 
-  const customers = (customersData || []) as any[];
+  // Teklifin mevcut müşterisi pasif olsa bile listede bulunsun
+  if (quote.customer && quote.customer_id && !customers.some((c) => c.id === quote.customer_id)) {
+    customers.unshift(quote.customer);
+  }
 
   // İlk açılışta hızlı ürün seçimi için ilk 200 ürün (canlı arama ile tüm 4,371+ ürün aranabilir)
   const { data: productsData } = await supabase

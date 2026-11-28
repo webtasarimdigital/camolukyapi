@@ -601,15 +601,18 @@ export function EditQuoteForm({
                 <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-1.5 bg-surface rounded-lg border border-border">
                   {customers
                     .filter((c) => {
-                      const q = customerSearch.toLowerCase();
+                      // Türkçe karakterlere duyarlı arama (İ/ı, Ş, Ğ ...)
+                      const lc = (v?: string | null) => (v || "").toLocaleLowerCase("tr-TR");
+                      const q = lc(customerSearch.trim());
+                      const qDigits = customerSearch.replace(/\D/g, "");
                       return (
-                        (c.company_name && c.company_name.toLowerCase().includes(q)) ||
-                        (c.contact_name && c.contact_name.toLowerCase().includes(q)) ||
-                        (c.phone && c.phone.includes(q)) ||
-                        (c.notes && c.notes.toLowerCase().includes(q))
+                        lc(c.company_name).includes(q) ||
+                        lc(c.contact_name).includes(q) ||
+                        (!!qDigits && (c.phone || "").replace(/\D/g, "").includes(qDigits)) ||
+                        lc(c.notes).includes(q)
                       );
                     })
-                    .slice(0, 15)
+                    .slice(0, 30)
                     .map((c) => {
                       const plas = extractPlasiyer(c.notes);
                       return (
