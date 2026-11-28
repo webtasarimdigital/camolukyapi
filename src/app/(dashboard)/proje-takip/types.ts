@@ -28,6 +28,8 @@ export interface Project {
   phone: string; // İletişim
   date: string; // Tarih (YYYY-MM-DD)
   description: string; // Açıklama (konum / şantiye)
+  location: string; // Konum: koordinat veya Google Maps linki / adres
+  images: string[]; // Görseller (şantiye fotoğrafları, plan vb.) — public URL
   status: ProjectStatus;
   notes: string;
   quotes: ProjectQuoteLink[];
@@ -58,7 +60,7 @@ export const QUOTE_STATUS_LABELS: Record<string, { label: string; cls: string }>
 };
 
 /** Kâğıt listedeki ilk kayıtlar (tek tıkla içe aktarmak için) */
-export const SEED_PROJECTS: Omit<Project, "id" | "quotes" | "created_by_name" | "created_at" | "updated_at" | "status" | "notes">[] = [
+export const SEED_PROJECTS: Omit<Project, "id" | "quotes" | "created_by_name" | "created_at" | "updated_at" | "status" | "notes" | "location" | "images">[] = [
   { firm_name: "HC İnşaat Hulusi", contact_name: "Hulusi", phone: "0532 653 49 68", date: "2019-12-17", description: "Çengelköy" },
   { firm_name: "Koza İnşaat Mustafa Bey", contact_name: "Mustafa", phone: "0533 217 87 63", date: "2019-12-17", description: "Çengelköy" },
   { firm_name: "Koza İnşaat Şantiye Şefi", contact_name: "Bekir", phone: "0533 362 36 73", date: "2019-12-17", description: "Çengelköy" },

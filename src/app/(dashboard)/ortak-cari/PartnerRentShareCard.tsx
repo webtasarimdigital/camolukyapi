@@ -12,9 +12,19 @@ interface Props {
 }
 
 export function PartnerRentShareCard({ rents, partners }: Props) {
+  const [statusFilter, setStatusFilter] = useState<"all" | "paid" | "unpaid">("all");
   const rentalIncomes = rents.filter((r) => r.type === "toplanan");
   const totalMonthlyIncome = rentalIncomes.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
   const perPartnerShare = partners.length > 0 ? totalMonthlyIncome / partners.length : 0;
+
+  // Bu ayın tahsilat durumu: ödenmeyenlerin toplam (kalan) tutarı
+  const thisPeriod = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Istanbul" }).slice(0, 7);
+  const paidThisMonth = (r: Rent) =>
+    (r.payments || []).filter((p) => p.period === thisPeriod).reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  const paidRents = rentalIncomes.filter((r) => r.status === "Ödendi");
+  const unpaidRents = rentalIncomes.filter((r) => r.status !== "Ödendi");
+  const unpaidTotal = unpaidRents.reduce((s, r) => s + Math.max(0, (Number(r.amount) || 0) - paidThisMonth(r)), 0);
+  const paidTotal = paidRents.reduce((s, r) => s + (Number(r.amount) || 0), 0);
 
   return (
     <div className="bg-white rounded-2xl border border-border p-6 shadow-xs space-y-4">
@@ -67,18 +77,58 @@ export function PartnerRentShareCard({ rents, partners }: Props) {
             Tahsilat Durumu
           </span>
           <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">
-              {rentalIncomes.filter((r) => r.status === "Ödendi").length} Ödendi
-            </span>
-            <span className="text-xs font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded">
-              {rentalIncomes.filter((r) => r.status !== "Ödendi").length} Bekliyor
-            </span>
+            <button
+              type="button"
+              onClick={() => setStatusFilter(statusFilter === "paid" ? "all" : "paid")}
+              title="Sadece ödenenleri listele"
+              className={`text-xs font-bold px-2 py-0.5 rounded transition cursor-pointer ${
+                statusFilter === "paid" ? "bg-emerald-600 text-white ring-2 ring-emerald-300" : "text-emerald-700 bg-emerald-100 hover:bg-emerald-200"
+              }`}
+            >
+              {paidRents.length} Ödendi
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter(statusFilter === "unpaid" ? "all" : "unpaid")}
+              title="Sadece bekleyenleri listele"
+              className={`text-xs font-bold px-2 py-0.5 rounded transition cursor-pointer ${
+                statusFilter === "unpaid" ? "bg-amber-500 text-white ring-2 ring-amber-300" : "text-amber-700 bg-amber-100 hover:bg-amber-200"
+              }`}
+            >
+              {unpaidRents.length} Bekliyor
+            </button>
+            {statusFilter !== "all" && (
+              <button type="button" onClick={() => setStatusFilter("all")} className="text-[10px] font-bold text-brand-navy underline cursor-pointer">
+                Tümü
+              </button>
+            )}
           </div>
-          <span className="text-[10px] text-text-muted block mt-1">Bu ay tahsilatları</span>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <div>
+              <span className="text-[10px] font-bold text-emerald-700 block">Ödenen</span>
+              <span className="text-sm font-black text-emerald-800 font-mono">{formatCurrency(paidTotal)}</span>
+            </div>
+            <div>
+              <span className="text-[10px] font-bold text-rose-700 block">Bekleyen (ödenmeyen)</span>
+              <span className="text-sm font-black text-rose-700 font-mono">{formatCurrency(unpaidTotal)}</span>
+            </div>
+          </div>
+          <span className="text-[10px] text-text-muted block mt-1">Bu ay tahsilatları · parça ödemeler düşülmüştür</span>
         </div>
       </div>
 
       {/* Mülk & Kiracı Listesi */}
+      {statusFilter !== "all" && (
+        <div className="flex items-center justify-between text-xs font-semibold rounded-lg px-3 py-1.5 bg-surface border border-border">
+          <span>
+            Filtre: <b>{statusFilter === "paid" ? "Ödenenler" : "Bekleyenler"}</b> ·{" "}
+            {statusFilter === "paid" ? `${paidRents.length} mülk · ${formatCurrency(paidTotal)}` : `${unpaidRents.length} mülk · ${formatCurrency(unpaidTotal)} bekliyor`}
+          </span>
+          <button type="button" onClick={() => setStatusFilter("all")} className="text-brand-navy underline cursor-pointer">
+            Filtreyi kaldır
+          </button>
+        </div>
+      )}
       {rentalIncomes.length === 0 ? (
         <p className="text-xs text-text-muted text-center py-4 border border-dashed rounded-xl">
           Kayıtlı kira geliri bulunamadı. Kiralar sayfasından yeni sözleşme ekleyebilirsiniz.
@@ -97,7 +147,7 @@ export function PartnerRentShareCard({ rents, partners }: Props) {
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {rentalIncomes.map((r) => {
+              {(statusFilter === "paid" ? paidRents : statusFilter === "unpaid" ? unpaidRents : rentalIncomes).map((r) => {
                 const partnerShare = partners.length > 0 ? r.amount / partners.length : r.amount;
                 return (
                   <tr key={r.id} className="hover:bg-surface/50">

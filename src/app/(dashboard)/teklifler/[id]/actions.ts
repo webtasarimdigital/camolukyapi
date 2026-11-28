@@ -2,7 +2,6 @@
 
 import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { calculateLine, calculateTotals } from "@/lib/calculations";
 
 export async function updateQuoteStatus(quoteId: string, status: string) {
@@ -37,7 +36,21 @@ export interface ConvertSalePaymentDetails {
 export async function convertAndCompleteSale(
   quoteId: string,
   paymentDetails?: ConvertSalePaymentDetails
-) {
+): Promise<{ success: true; saleId: string; saleCode?: string } | { success: false; error: string }> {
+  // NOT: Burada redirect() KULLANILMAZ. redirect() bir "NEXT_REDIRECT" hatası fırlatır ve
+  // istemcideki try/catch bunu hata sanıp ekranda gösteriyordu. Yönlendirmeyi istemci yapar.
+  try {
+    return await convertAndCompleteSaleInner(quoteId, paymentDetails);
+  } catch (err: any) {
+    console.error("convertAndCompleteSale error:", err);
+    return { success: false, error: err?.message || "Satışa dönüştürme başarısız." };
+  }
+}
+
+async function convertAndCompleteSaleInner(
+  quoteId: string,
+  paymentDetails?: ConvertSalePaymentDetails
+): Promise<{ success: true; saleId: string; saleCode?: string }> {
   const supabase = await createClient();
   const service = await createServiceClient();
   const { data: { user } } = await supabase.auth.getUser();
@@ -127,7 +140,7 @@ export async function convertAndCompleteSale(
   revalidatePath(`/finans`);
   revalidatePath(`/stok`);
 
-  redirect(`/satislar/${saleId}`);
+  return { success: true, saleId, saleCode: result?.sale_code };
 }
 
 /**

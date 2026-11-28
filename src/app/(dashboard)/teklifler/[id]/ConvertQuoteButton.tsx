@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { convertAndCompleteSale, type ConvertSalePaymentDetails } from "./actions";
 import { toast } from "sonner";
 import {
@@ -26,6 +27,7 @@ export function ConvertQuoteButton({
   grandTotal,
   customerName,
 }: ConvertQuoteButtonProps) {
+  const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -81,9 +83,15 @@ export function ConvertQuoteButton({
         notes: notes.trim() || undefined,
       };
 
-      await convertAndCompleteSale(quoteId, details);
-      toast.success("Teklif başarıyla satışa dönüştürüldü!");
+      const res = await convertAndCompleteSale(quoteId, details);
+      if (!res.success) {
+        toast.error("Hata: " + res.error);
+        setLoading(false);
+        return;
+      }
+      toast.success(`Teklif başarıyla satışa dönüştürüldü!${res.saleCode ? ` (${res.saleCode})` : ""}`);
       setIsOpen(false);
+      router.push(`/satislar/${res.saleId}`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Satışa dönüştürme başarısız.";
       toast.error("Hata: " + msg);

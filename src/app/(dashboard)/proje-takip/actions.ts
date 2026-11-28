@@ -42,6 +42,8 @@ function toProject(row: any): Project {
     phone: rd.phone || "",
     date: rd.date || String(row.created_at || "").slice(0, 10),
     description: rd.description || "",
+    location: rd.location || "",
+    images: Array.isArray(rd.images) ? rd.images.filter((x: any) => typeof x === "string") : [],
     status: (PROJECT_STATUSES.includes(rd.status) ? rd.status : "Takipte") as ProjectStatus,
     notes: rd.notes || "",
     quotes: Array.isArray(rd.quotes) ? rd.quotes : [],
@@ -117,6 +119,8 @@ export async function saveProject(input: {
   description: string;
   status?: ProjectStatus;
   notes?: string;
+  location?: string;
+  images?: string[];
 }): Promise<{ success: boolean; project?: Project; error?: string }> {
   try {
     const { service, companyId, user, role, userName } = await ctx();
@@ -133,6 +137,8 @@ export async function saveProject(input: {
       description: (input.description || "").trim(),
       status,
       notes: (input.notes || "").trim(),
+      location: (input.location || "").trim().slice(0, 500),
+      images: Array.isArray(input.images) ? input.images.filter((u) => typeof u === "string" && /^https?:\/\//.test(u)).slice(0, 40) : [],
     };
 
     if (input.id) {
@@ -194,7 +200,7 @@ export async function importSeedProjects(): Promise<{ success: boolean; added?: 
     const now = new Date().toISOString();
     const toInsert = SEED_PROJECTS.filter((s) => !existing.has(s.firm_name.toLocaleLowerCase("tr-TR").trim())).map((s) => ({
       company_id: companyId,
-      row_data: { _module: MODULE, ...s, status: "Takipte", notes: "", quotes: [], created_by_name: userName, created_at: now, updated_at: now },
+      row_data: { _module: MODULE, ...s, status: "Takipte", notes: "", location: "", images: [], quotes: [], created_by_name: userName, created_at: now, updated_at: now },
     }));
     if (toInsert.length) {
       const { error } = await service.from("camlica_firca_rows").insert(toInsert);

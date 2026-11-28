@@ -21,8 +21,14 @@ import {
   Check,
   MapPin,
   ArrowRight,
+  Camera,
+  ImagePlus,
+  LocateFixed,
+  ChevronLeft,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/formatters";
+import { uploadMultipleToStorage } from "@/lib/storage-upload";
+import { DestinationLink, DestinationPreview } from "@/components/ui/DestinationLink";
 import {
   PROJECT_STATUSES,
   PROJECT_STATUS_META,
@@ -52,6 +58,8 @@ type FormState = {
   description: string;
   status: ProjectStatus;
   notes: string;
+  location: string;
+  images: string[];
 };
 const emptyForm = (): FormState => ({
   firm_name: "",
@@ -61,6 +69,8 @@ const emptyForm = (): FormState => ({
   description: "",
   status: "Takipte",
   notes: "",
+  location: "",
+  images: [],
 });
 
 interface Props {
@@ -80,6 +90,42 @@ export function ProjeTakipClient({ initialProjects, quotesLive, canDelete }: Pro
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [form, setForm] = useState<FormState | null>(null);
   const [isPending, startTransition] = useTransition();
+  const [uploading, setUploading] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [gallery, setGallery] = useState<{ images: string[]; index: number; title: string } | null>(null);
+
+  async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const files: File[] = Array.from<File>(e.target.files ?? []).filter((f: File) => f.type.startsWith("image/"));
+    e.target.value = "";
+    if (!files.length || !form) return;
+    setUploading(true);
+    const folder = `proje-takip/${todayIso().slice(0, 7)}`;
+    const { urls, errors } = await uploadMultipleToStorage("shipment-photos", files, folder, 15);
+    setUploading(false);
+    if (errors.length) toast.error(`${errors.length} görsel yüklenemedi: ${errors[0]}`);
+    if (urls.length) {
+      setForm((f) => (f ? { ...f, images: [...f.images, ...urls] } : f));
+      toast.success(`${urls.length} görsel eklendi. Kaydetmeyi unutmayın.`);
+    }
+  }
+
+  function handleLocate() {
+    if (!navigator.geolocation) return toast.error("Tarayıcınız konum almayı desteklemiyor.");
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocating(false);
+        const v = `${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}`;
+        setForm((f) => (f ? { ...f, location: v } : f));
+        toast.success("Bulunduğunuz konum eklendi.");
+      },
+      (err) => {
+        setLocating(false);
+        toast.error(err.code === 1 ? "Konum izni verilmedi. Tarayıcı ayarlarından izin verin." : "Konum alınamadı.");
+      },
+      { enableHighAccuracy: true, timeout: 15000 }
+    );
+  }
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: projects.length };
@@ -93,7 +139,7 @@ export function ProjeTakipClient({ initialProjects, quotesLive, canDelete }: Pro
     let list = projects.filter((p) => statusFilter === "all" || p.status === statusFilter);
     if (q)
       list = list.filter((p) =>
-        [p.firm_name, p.contact_name, p.phone, p.description, p.notes, ...p.quotes.map((x) => x.quote_code)]
+        [p.firm_name, p.contact_name, p.phone, p.description, p.location, p.notes, ...p.quotes.map((x) => x.quote_code)]
           .join(" ")
           .toLocaleLowerCase("tr-TR")
           .includes(q)
@@ -183,6 +229,8 @@ export function ProjeTakipClient({ initialProjects, quotesLive, canDelete }: Pro
       "İletişim": p.phone,
       "Tarih": trDate(p.date),
       "Açıklama": p.description,
+      "Konum": p.location,
+      "Görsel Sayısı": p.images.length,
       "Durum": p.status,
       "Teklif Sayısı": p.quotes.length,
       "Teklifler": p.quotes.map((q) => q.quote_code).join(", "),
@@ -303,7 +351,8 @@ export function ProjeTakipClient({ initialProjects, quotesLive, canDelete }: Pro
                 <th className="py-3 px-3 text-left">Yetkili</th>
                 <th className="py-3 px-3 text-left">İletişim</th>
                 <th className="py-3 px-3 text-left">Tarih</th>
-                <th className="py-3 px-3 text-left min-w-[160px]">Açıklama</th>
+                <th className="py-3 px-3 text-left min-w-[180px]">Açıklama / Konum</th>
+                <th className="py-3 px-3 text-left">Görseller</th>
                 <th className="py-3 px-3 text-left">Durum</th>
                 <th className="py-3 px-3 text-left">Teklifler</th>
                 <th className="py-3 px-3 text-center w-20">İşlem</th>
@@ -312,7 +361,7 @@ export function ProjeTakipClient({ initialProjects, quotesLive, canDelete }: Pro
             <tbody className="divide-y divide-border">
               {visible.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="py-14 text-center text-text-muted">
+                  <td colSpan={10} className="py-14 text-center text-text-muted">
                     <Building2 size={30} className="mx-auto opacity-30 mb-2" />
                     {projects.length === 0 ? "Henüz firma eklenmedi." : "Filtreye uyan firma yok."}
                   </td>
@@ -345,13 +394,40 @@ export function ProjeTakipClient({ initialProjects, quotesLive, canDelete }: Pro
                         )}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">{trDate(p.date)}</td>
-                      <td className="py-3 px-3">
-                        {p.description ? (
-                          <span className="flex items-start gap-1">
-                            <MapPin size={11} className="text-text-muted mt-0.5 shrink-0" /> {p.description}
-                          </span>
+                      <td className="py-3 px-3 max-w-[260px]">
+                        {p.description && <div className="text-text">{p.description}</div>}
+                        {p.location ? (
+                          <div className="mt-1">
+                            <DestinationLink destination={p.location} />
+                          </div>
                         ) : (
-                          "-"
+                          !p.description && "-"
+                        )}
+                      </td>
+                      <td className="py-3 px-3">
+                        {p.images.length > 0 ? (
+                          <button
+                            onClick={() => setGallery({ images: p.images, index: 0, title: p.firm_name })}
+                            className="flex items-center -space-x-2 cursor-pointer group"
+                            title="Görselleri aç"
+                          >
+                            {p.images.slice(0, 3).map((u, k) => (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img key={k} src={u} alt="" className="w-9 h-9 rounded-lg object-cover border-2 border-white shadow-xs group-hover:scale-105 transition" />
+                            ))}
+                            {p.images.length > 3 && (
+                              <span className="w-9 h-9 rounded-lg bg-brand-navy text-white text-[10px] font-black flex items-center justify-center border-2 border-white">
+                                +{p.images.length - 3}
+                              </span>
+                            )}
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => setForm({ id: p.id, firm_name: p.firm_name, contact_name: p.contact_name, phone: p.phone, date: p.date, description: p.description, status: p.status, notes: p.notes, location: p.location, images: p.images })}
+                            className="text-[10px] font-bold text-text-muted hover:text-brand-navy flex items-center gap-1 cursor-pointer"
+                          >
+                            <ImagePlus size={12} /> Ekle
+                          </button>
                         )}
                       </td>
                       <td className="py-3 px-3">
@@ -382,7 +458,7 @@ export function ProjeTakipClient({ initialProjects, quotesLive, canDelete }: Pro
                       </td>
                       <td className="py-3 px-3 text-center whitespace-nowrap">
                         <button
-                          onClick={() => setForm({ id: p.id, firm_name: p.firm_name, contact_name: p.contact_name, phone: p.phone, date: p.date, description: p.description, status: p.status, notes: p.notes })}
+                          onClick={() => setForm({ id: p.id, firm_name: p.firm_name, contact_name: p.contact_name, phone: p.phone, date: p.date, description: p.description, status: p.status, notes: p.notes, location: p.location, images: p.images })}
                           className="p-1.5 rounded text-brand-navy hover:bg-surface cursor-pointer"
                           title="Düzenle"
                         >
@@ -398,7 +474,7 @@ export function ProjeTakipClient({ initialProjects, quotesLive, canDelete }: Pro
                     {open && p.quotes.length > 0 && (
                       <tr className="bg-blue-50/40">
                         <td />
-                        <td colSpan={8} className="py-2 px-3">
+                        <td colSpan={9} className="py-2 px-3">
                           <div className="space-y-1.5">
                             {p.quotes.map((x) => {
                               const live = liveMap.get(x.quote_id);
@@ -440,7 +516,7 @@ export function ProjeTakipClient({ initialProjects, quotesLive, canDelete }: Pro
       {/* Ekle / Düzenle */}
       {form && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4" onClick={() => setForm(null)}>
-          <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
+          <div className="bg-white w-full max-w-lg max-h-[92vh] rounded-2xl shadow-2xl overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
             <div className="bg-brand-navy text-white px-5 py-3.5 flex items-center justify-between">
               <div className="text-sm font-black flex items-center gap-2">
                 <Building2 size={17} className="text-brand-gold" /> {form.id ? "Firma / Projeyi Düzenle" : "Yeni Firma / Proje"}
@@ -449,7 +525,7 @@ export function ProjeTakipClient({ initialProjects, quotesLive, canDelete }: Pro
                 <X size={18} />
               </button>
             </div>
-            <div className="p-5 space-y-3">
+            <div className="p-5 space-y-3 overflow-y-auto">
               <div>
                 <label className="block text-[11px] font-bold text-text-muted mb-1">İnşaat Firma Adı / Ünvanı *</label>
                 <input autoFocus value={form.firm_name} onChange={(e) => setForm({ ...form, firm_name: e.target.value })} placeholder="Örn: Koza İnşaat" className={`${inputCls} font-bold`} />
@@ -485,6 +561,62 @@ export function ProjeTakipClient({ initialProjects, quotesLive, canDelete }: Pro
                 <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Örn: Çengelköy, 24 daireli konut" className={inputCls} />
               </div>
               <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[11px] font-bold text-text-muted">Konum</label>
+                  <button
+                    type="button"
+                    onClick={handleLocate}
+                    disabled={locating}
+                    className="flex items-center gap-1 text-[10px] font-bold text-brand-navy bg-brand-navy/10 hover:bg-brand-navy/20 px-2 py-0.5 rounded-md cursor-pointer"
+                  >
+                    {locating ? <Loader2 size={11} className="animate-spin" /> : <LocateFixed size={11} />} Konumumu al
+                  </button>
+                </div>
+                <input
+                  value={form.location}
+                  onChange={(e) => setForm({ ...form, location: e.target.value })}
+                  placeholder="Google Maps linki, koordinat (41.04, 29.05) veya adres yapıştırın"
+                  className={inputCls}
+                />
+                <DestinationPreview destination={form.location} />
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[11px] font-bold text-text-muted">Görseller ({form.images.length})</label>
+                  <label className={`flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md cursor-pointer ${uploading ? "bg-surface text-text-muted" : "text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200"}`}>
+                    {uploading ? <Loader2 size={11} className="animate-spin" /> : <Camera size={11} />} {uploading ? "Yükleniyor…" : "Fotoğraf / Görsel Ekle"}
+                    <input type="file" accept="image/*" multiple className="hidden" disabled={uploading} onChange={handleUpload} />
+                  </label>
+                </div>
+                {form.images.length === 0 ? (
+                  <div className="text-[11px] text-text-muted border border-dashed border-border rounded-lg px-3 py-3 text-center">
+                    Şantiye fotoğrafı, plan, kartvizit vb. ekleyebilirsiniz (telefondan kamera ile de çekilebilir).
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-4 gap-2">
+                    {form.images.map((u, k) => (
+                      <div key={u + k} className="relative group">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={u}
+                          alt=""
+                          onClick={() => setGallery({ images: form.images, index: k, title: form.firm_name || "Görsel" })}
+                          className="w-full h-20 object-cover rounded-lg border border-border cursor-zoom-in"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, images: form.images.filter((_, j) => j !== k) })}
+                          className="absolute top-1 right-1 p-0.5 rounded-md bg-black/60 text-white opacity-0 group-hover:opacity-100 transition cursor-pointer"
+                          title="Kaldır"
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div>
                 <label className="block text-[11px] font-bold text-text-muted mb-1">Not</label>
                 <textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} rows={2} className={`${inputCls} resize-y`} />
               </div>
@@ -503,6 +635,59 @@ export function ProjeTakipClient({ initialProjects, quotesLive, canDelete }: Pro
             </div>
           </div>
         </div>
+      )}
+      {gallery && <Lightbox gallery={gallery} setGallery={setGallery} />}
+    </div>
+  );
+}
+
+function Lightbox({
+  gallery,
+  setGallery,
+}: {
+  gallery: { images: string[]; index: number; title: string };
+  setGallery: (g: { images: string[]; index: number; title: string } | null) => void;
+}) {
+  const { images, index, title } = gallery;
+  const go = (d: number) => setGallery({ ...gallery, index: (index + d + images.length) % images.length });
+  return (
+    <div className="fixed inset-0 z-[60] bg-black/90 flex flex-col items-center justify-center p-4" onClick={() => setGallery(null)}>
+      <div className="absolute top-3 left-4 right-4 flex items-center justify-between text-white text-sm font-bold">
+        <span>
+          {title} · {index + 1}/{images.length}
+        </span>
+        <div className="flex items-center gap-2">
+          <a href={images[index]} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="text-xs underline">
+            Tam boyut aç
+          </a>
+          <button onClick={() => setGallery(null)} className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer">
+            <X size={20} />
+          </button>
+        </div>
+      </div>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={images[index]} alt="" className="max-h-[80vh] max-w-full object-contain rounded-lg" onClick={(e) => e.stopPropagation()} />
+      {images.length > 1 && (
+        <>
+          <button onClick={(e) => { e.stopPropagation(); go(-1); }} className="absolute left-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white cursor-pointer">
+            <ChevronLeft size={24} />
+          </button>
+          <button onClick={(e) => { e.stopPropagation(); go(1); }} className="absolute right-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white cursor-pointer">
+            <ChevronRight size={24} />
+          </button>
+          <div className="absolute bottom-4 flex gap-2 overflow-x-auto max-w-full px-4" onClick={(e) => e.stopPropagation()}>
+            {images.map((u, k) => (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                key={k}
+                src={u}
+                alt=""
+                onClick={() => setGallery({ ...gallery, index: k })}
+                className={`w-14 h-14 object-cover rounded-md cursor-pointer border-2 ${k === index ? "border-brand-gold" : "border-transparent opacity-60"}`}
+              />
+            ))}
+          </div>
+        </>
       )}
     </div>
   );
