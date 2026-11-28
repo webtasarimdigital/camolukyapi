@@ -73,7 +73,8 @@ export default async function PublicQuotePreviewPage({
   const customerEmail = quote.customer_snapshot?.email || quote.customer?.email || "-";
 
   const salesRepName = creator?.full_name || quote.creator_name || "Ahmet Duvarbaşı";
-  const salesRepPhone = creator?.phone || "0555 997 29 14";
+  // Teklifi hazırlayan kullanıcının numarası (Kullanıcılar sayfasından girilir). Numarası yoksa gösterilmez.
+  const salesRepPhone = creator ? creator.phone || "" : "0555 997 29 14";
 
   // Sayısal teklif numarası (harf ve prefix olmadan, sadece rakamlar)
   const displayQuoteNo = (quote.quote_code || "").replace(/^[^\d]+/g, "") || String(quote.quote_code || "20260001");
@@ -151,6 +152,14 @@ export default async function PublicQuotePreviewPage({
           </div>
         </div>
 
+        {/* Teklif Notu (logoların hemen altında) */}
+        {quote.notes && String(quote.notes).trim() && (
+          <div className="flex items-start gap-1.5 border border-amber-300 bg-amber-50 rounded-lg px-2.5 py-1.5 text-[9.5px] leading-snug text-neutral-900">
+            <span className="font-black uppercase tracking-wide text-amber-800 shrink-0">NOT:</span>
+            <span className="font-semibold whitespace-pre-wrap break-words">{String(quote.notes).trim()}</span>
+          </div>
+        )}
+
         {/* Müşteri ve Teklif Bilgileri - Yan Yana */}
         <div className="grid grid-cols-2 gap-2.5 text-[9px]">
           {/* Müşteri Kartı */}
@@ -206,10 +215,12 @@ export default async function PublicQuotePreviewPage({
                 <span className="col-span-2 text-neutral-500 font-medium">TEMSİLCİ</span>
                 <span className="col-span-3 font-bold text-neutral-900">: {salesRepName}</span>
               </div>
-              <div className="grid grid-cols-5 items-center">
-                <span className="col-span-2 text-neutral-500 font-medium">İLETİŞİM</span>
-                <span className="col-span-3 font-semibold text-neutral-800">: {salesRepPhone}</span>
-              </div>
+              {salesRepPhone && (
+                <div className="grid grid-cols-5 items-center">
+                  <span className="col-span-2 text-neutral-500 font-medium">İLETİŞİM</span>
+                  <span className="col-span-3 font-semibold text-neutral-800">: {salesRepPhone}</span>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -410,34 +421,37 @@ export default async function PublicQuotePreviewPage({
           </div>
         </div>
 
-        {/* Çözüm Ortaklarımız - 2 Satır Halinde ve Daha Büyük */}
-        <div className="border border-neutral-300 rounded-lg p-2.5 text-center bg-white">
-          <span className="text-[8px] font-black text-neutral-400 uppercase tracking-widest block mb-2">
+        {/* Çözüm Ortaklarımız - büyük logolar, alanı tam kaplar */}
+        <div className="border border-neutral-300 rounded-lg px-2 py-1.5 text-center bg-white page-break-inside-avoid">
+          <span className="text-[8px] font-black text-neutral-400 uppercase tracking-widest block mb-1">
             — ÇÖZÜM ORTAKLARIMIZ —
           </span>
-          <div className="space-y-2">
+          <div className="space-y-1">
             {/* 1. Satır: 8 Logo */}
-            <div className="grid grid-cols-8 gap-2 items-center justify-items-center">
+            <div className="grid grid-cols-8 gap-1.5 items-center">
               {partnerLogos.slice(0, 8).map((p, idx) => (
-                <div key={idx} className="flex items-center justify-center h-7 sm:h-8 w-full px-1">
+                <div key={idx} className="flex items-center justify-center h-12 sm:h-14 w-full overflow-hidden">
                   <img
                     src={p.src}
                     alt={p.name}
                     title={p.name}
-                    className="max-h-6 sm:max-h-7 w-auto max-w-full object-contain filter contrast-125"
+                    className="h-full w-full object-contain scale-110 filter contrast-125"
                   />
                 </div>
               ))}
             </div>
-            {/* 2. Satır: 7 Logo */}
-            <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
+            {/* 2. Satır: kalan logolar, satırı eşit paylaşır */}
+            <div
+              className="grid gap-1.5 items-center"
+              style={{ gridTemplateColumns: `repeat(${Math.max(1, partnerLogos.length - 8)}, minmax(0, 1fr))` }}
+            >
               {partnerLogos.slice(8).map((p, idx) => (
-                <div key={idx} className="flex items-center justify-center h-7 sm:h-8 px-1">
+                <div key={idx} className="flex items-center justify-center h-12 sm:h-14 w-full overflow-hidden">
                   <img
                     src={p.src}
                     alt={p.name}
                     title={p.name}
-                    className="max-h-6 sm:max-h-7 w-auto max-w-[85px] object-contain filter contrast-125"
+                    className="h-full w-full object-contain scale-110 filter contrast-125"
                   />
                 </div>
               ))}

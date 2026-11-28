@@ -79,6 +79,18 @@ export default function NewUserModal({ companyId }: { companyId: string }) {
 
           <div>
             <label className="block font-semibold text-text mb-1">
+              Telefon <span className="text-text-muted font-normal">(Tekliflerde temsilci numarası olarak basılır)</span>
+            </label>
+            <input
+              type="tel"
+              name="phone"
+              placeholder="Örn: 0532 123 45 67"
+              className="w-full border border-border rounded-xl px-3 py-2 text-xs bg-surface outline-none focus:border-brand-navy focus:bg-white transition"
+            />
+          </div>
+
+          <div>
+            <label className="block font-semibold text-text mb-1">
               Kullanıcı Adı * <span className="text-emerald-700 font-medium">(Mail gerekmez)</span>
             </label>
             <input

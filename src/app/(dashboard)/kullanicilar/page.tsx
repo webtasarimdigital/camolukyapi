@@ -122,6 +122,7 @@ const ACCOUNT_CREDENTIALS_MAP: Record<string, { username: string; pass: string }
 import { cookies } from "next/headers";
 import { AccountCredentialsCard, AccountInfo } from "./AccountCredentialsCard";
 import { UserRowActions } from "./UserRowActions";
+import { UserPhoneCell } from "./UserPhoneCell";
 
 export default async function KullanicilarPage() {
   const supabase = await createClient();
@@ -192,6 +193,9 @@ export default async function KullanicilarPage() {
                 Ad Soyad
               </th>
               <th className="text-left px-4 py-3 text-xs font-semibold text-text-muted uppercase">
+                Telefon <span className="normal-case font-normal">(tekliflerde basılır)</span>
+              </th>
+              <th className="text-left px-4 py-3 text-xs font-semibold text-text-muted uppercase">
                 E-posta / Sistem Maili
               </th>
               <th className="text-left px-4 py-3 text-xs font-semibold text-text-muted uppercase">
@@ -244,6 +248,9 @@ export default async function KullanicilarPage() {
                         </div>
                         <span className="font-medium text-text">{p.full_name}</span>
                       </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <UserPhoneCell userId={p.id} initialPhone={p.phone || ""} />
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-text-muted">
                       {email}
@@ -316,7 +323,7 @@ export default async function KullanicilarPage() {
               })
             ) : (
               <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-text-muted">
+                <td colSpan={8} className="px-4 py-8 text-center text-text-muted">
                   Kayıtlı kullanıcı bulunamadı.
                 </td>
               </tr>

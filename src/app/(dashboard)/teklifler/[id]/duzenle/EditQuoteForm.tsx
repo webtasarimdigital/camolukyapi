@@ -454,7 +454,7 @@ export function EditQuoteForm({
   }
 
   return (
-    <div className="space-y-6 max-w-5xl">
+    <div className="space-y-6 w-full">
       {/* Başlık Bar */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
@@ -1121,14 +1121,14 @@ export function EditQuoteForm({
             <thead className="bg-surface border-b border-border text-text-muted">
               <tr>
                 <th className="text-left px-3 py-2.5 font-semibold w-8">#</th>
-                <th className="text-left px-3 py-2.5 font-semibold min-w-[220px]">Ürün / Açıklama</th>
+                <th className="text-left px-3 py-2.5 font-semibold min-w-[320px]">Ürün / Açıklama</th>
                 <th className="text-left px-3 py-2.5 font-semibold w-24">Kod</th>
-                <th className="text-right px-3 py-2.5 font-semibold w-20">Miktar</th>
-                <th className="text-left px-3 py-2.5 font-semibold w-20">Birim</th>
-                <th className="text-right px-3 py-2.5 font-semibold w-28">B. Fiyat (₺)</th>
-                <th className="text-right px-3 py-2.5 font-semibold w-32">İskonto (% / ₺)</th>
-                <th className="text-right px-3 py-2.5 font-semibold w-24">İsk. Tutarı</th>
-                <th className="text-right px-3 py-2.5 font-semibold w-28">Satır Tutarı</th>
+                <th className="text-right px-3 py-2.5 font-semibold min-w-[90px]">Miktar</th>
+                <th className="text-left px-3 py-2.5 font-semibold min-w-[80px]">Birim</th>
+                <th className="text-right px-3 py-2.5 font-semibold min-w-[120px]">B. Fiyat (₺)</th>
+                <th className="text-right px-3 py-2.5 font-semibold min-w-[150px]">İskonto (% / ₺)</th>
+                <th className="text-right px-3 py-2.5 font-semibold min-w-[100px]">İsk. Tutarı</th>
+                <th className="text-right px-3 py-2.5 font-semibold min-w-[120px]">Satır Tutarı</th>
                 <th className="text-center px-3 py-2.5 font-semibold w-14">Sil</th>
               </tr>
             </thead>

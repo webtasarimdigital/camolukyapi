@@ -30,6 +30,7 @@ export async function actionCreateUser(formData: FormData) {
       (formData.get("email") as string) || (formData.get("username") as string)
     )?.trim();
     const fullNameInput = (formData.get("full_name") as string)?.trim();
+    const phoneInput = ((formData.get("phone") as string) || "").trim();
     const password = (formData.get("password") as string)?.trim();
     let role = (formData.get("role") as string)?.trim() || "depo";
     if (role === "depocu") role = "depo";
@@ -82,6 +83,7 @@ export async function actionCreateUser(formData: FormData) {
       id: authData.user.id,
       company_id: companyId,
       full_name: fullName,
+      phone: phoneInput || null,
       role: role,
       is_active: true,
       updated_at: new Date().toISOString(),
@@ -220,5 +222,38 @@ export async function actionResetUserPassword(userId: string, newPass: string) {
     return { success: true, message: "Şifre başarıyla güncellendi." };
   } catch (err: any) {
     return { success: false, error: err?.message || "Şifre güncellenemedi." };
+  }
+}
+
+/** Kullanıcının telefon numarasını günceller (tekliflerde "Temsilci / İletişim" olarak basılır). */
+export async function actionUpdateUserPhone(userId: string, phone: string) {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user: currentUser },
+    } = await supabase.auth.getUser();
+    if (!currentUser) return { success: false, error: "Yetkisiz erişim." };
+
+    const { data: curProfileData } = await supabase.from("profiles").select("role").eq("id", currentUser.id).single();
+    const isAdmin = (curProfileData as any)?.role === "admin";
+    // Yönetici herkesin numarasını, diğer kullanıcılar yalnızca kendi numarasını düzenleyebilir
+    if (!isAdmin && userId !== currentUser.id) {
+      return { success: false, error: "Yalnızca Yöneticiler başka kullanıcıların numarasını değiştirebilir." };
+    }
+
+    const clean = (phone || "").trim().slice(0, 40);
+    const serviceClient = await createServiceClient();
+    const { error } = await (serviceClient.from("profiles") as any)
+      .update({ phone: clean || null, updated_at: new Date().toISOString() })
+      .eq("id", userId);
+    if (error) return { success: false, error: error.message };
+
+    try {
+      revalidatePath("/kullanicilar");
+      revalidatePath("/teklifler");
+    } catch {}
+    return { success: true, phone: clean };
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Telefon güncellenemedi." };
   }
 }

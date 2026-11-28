@@ -39,14 +39,16 @@ export default async function QuoteDetailPage({
   const isDeleted = Boolean(quote.deleted_at);
 
   let creatorName = "Yetkili";
+  let creatorPhone = "";
   if (quote.created_by) {
     const { data: cp } = await supabase
       .from("profiles")
-      .select("full_name")
+      .select("full_name, phone")
       .eq("id", quote.created_by)
       .single();
-    const profileData = cp as { full_name: string | null } | null;
+    const profileData = cp as { full_name: string | null; phone: string | null } | null;
     if (profileData?.full_name) creatorName = profileData.full_name;
+    if (profileData?.phone) creatorPhone = profileData.phone;
   }
 
   const statusLabels: Record<string, { label: string; cls: string }> = {
@@ -100,7 +102,19 @@ export default async function QuoteDetailPage({
               )}
             </h1>
             <p className="text-xs text-text-muted mt-0.5">
-              Oluşturulma: {formatDate(quote.created_at)} • Temsilci: {creatorName || "Yetkili"}
+              Oluşturulma: {formatDate(quote.created_at)} • Hazırlayan:{" "}
+              <b className="text-text">{creatorName || "Yetkili"}</b>
+              {creatorPhone ? (
+                <>
+                  {" "}
+                  •{" "}
+                  <a href={`tel:${creatorPhone.replace(/\s+/g, "")}`} className="font-semibold text-brand-navy hover:underline">
+                    {creatorPhone}
+                  </a>
+                </>
+              ) : (
+                <span className="text-amber-700"> • (telefon girilmemiş — Kullanıcılar sayfasından eklenebilir)</span>
+              )}
             </p>
           </div>
         </div>
